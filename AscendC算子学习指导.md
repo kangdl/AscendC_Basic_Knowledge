@@ -4021,7 +4021,843 @@ cublas.block_scaled_matmul_mxfp8(a, a_scale, b, b_scale, c)   # 教程 10
 
 ## 第四章 AscendC算子
 
-## 第五章 昇腾各版本硬件架构
+## 第五章 昇腾各版本NPU硬件架构
+
+
+> **学习目标**
+> - 说清达芬奇 AI Core 的三大件（Cube/Vector/Scalar 计算、多级 Buffer 存储、MTE/FixPipe 搬运），并解释它与 GPU「warp + SM」模型的根本差异
+> - 分清 A2/A3/A5 的产品命名、芯片型号与架构号（2201/3510），知道代码里 `__NPU_ARCH__` 与 SocVersion 如何识别硬件
+> - 以 A2 为基准讲透 16×16×16 分形矩阵乘、UB bank 结构、对齐约束与 FixPipe 随路计算，并说明 A3「同架构规格放大」、A5「微架构换代」各变了什么
+> - 用算存比（Roofline 脊点）判断典型算子在三代上的瓶颈迁移，把硬件约束翻译成 Tiling、流水、精度的具体设计决策
+> - 走完一个 Matmul / FlashAttention 在 2201 与 3510 上的数据流对照，掌握跨代移植 checklist
+>
+> 本章范围仅限昇腾 A2 / A3 / A5 三代 NPU。写法上沿用前几章「由浅入深、分层展开」的风格：先建立看懂一颗 NPU 所需的最小概念（5.1），再澄清产品命名与软件如何识别硬件（5.2），然后以 A2 为基准详解架构（5.3）、说明 A3 的规格跃升（5.4）、A5 的架构跃迁（5.5），最后落到三代横向对比（5.6）、硬件约束如何塑造算子设计（5.7）与跨代计算过程演进（5.8）。
+>
+> **取材与口径说明**：本章规格数字以昇腾官网硬件规格页与官方《昇腾 950 NPU 架构白皮书》为准；微架构、存储结构、对齐约束、指令与同步机制以 CANN 官方开发文档（Ascend C 编程指南「硬件实现 / 架构规格 / 跨代迁移兼容性指南」及 API 文档）为准；算子实例参考 CANN 开源算子库（gitcode.com/cann/ops-*）。新闻报道仅用于产品发布时间线，不作技术依据。凡由官方峰值规格反推的逐拍数字、或官方未公开而依业界公开口径给出的数值，均明确标注「推算 / 公开口径」，并提示以 `npu-smi info` 与 `GetCoreMemSize` 实测为准。
+>
+> **与 GPU 的对照**：考虑到多数读者先接触 NVIDIA GPU，本章在关键处穿插「与 GPU 对比」段落，说明昇腾 NPU 与 GPU 在计算流程、数据类型、并行模型（warp vs Cube/Vector）等方面的差异，以及这些差异如何改变算子的写法。GPU 侧机制依据 NVIDIA CUDA C++ Programming Guide 与官方数据手册。
+
+### 5.1 预备知识：从编程视角认识昇腾 NPU
+
+#### 5.1.1 达芬奇架构与 AI Core 的组成
+
+昇腾 NPU 基于华为自研的**达芬奇（DaVinci）架构**，是一种**领域专用架构（DSA, Domain-Specific Architecture）**。它与 GPU 的根本取向不同：GPU 是「通用并行处理器 + 可选的矩阵加速单元」，用海量通用线程覆盖各种负载；达芬奇则把「矩阵乘」「向量逐元素」「标量控制」三类计算**拆成三种专用硬件单元**，再用**显式的数据搬运引擎**把它们串起来，换取更高的能效比与矩阵算力密度。
+
+依据 CANN 官方「基本架构」文档，基于 Ascend C 开发的算子运行在 **AI Core** 上，一个 AI Core 由三大类部件组成：
+
+| 部件类别 | 具体单元 | 职责 | 对应 GPU 中的角色 |
+|---|---|---|---|
+| 计算单元 | Cube（矩阵） | 执行矩阵乘，FP16 下单指令完成两个 16×16 矩阵相乘 | Tensor Core |
+| 计算单元 | Vector（矢量） | 执行逐元素 / 归约等向量运算（SIMD） | CUDA Core（FP32/INT32 ALU） |
+| 计算单元 | Scalar（标量） | 地址计算、循环 / 分支控制、向各队列发射指令 | Warp Scheduler + 标量控制逻辑 |
+| 存储单元 | L1 / L0A / L0B / L0C / UB / BT / FP | 各级片上缓冲，专为计算单元供数 | Shared Memory / Register File / L1 |
+| 搬运单元 | MTE1 / MTE2 / MTE3 / FixPipe | 在存储单元之间异步搬运数据，可随路做格式 / 类型转换 | Load/Store 单元 + TMA（Hopper） |
+
+*表5.1.1-1 AI Core 三大件与 GPU 角色对照（据 CANN「基本架构」文档）*
+
+```mermaid
+flowchart TB
+    subgraph CORE["AI Core（分离模式：1 AIC + N AIV）"]
+        direction TB
+        SC["Scalar 标量单元<br/>地址计算 · 流程控制 · 发射指令"]
+        subgraph AIC["Cube Core（AIC）"]
+            CU["Cube 矩阵单元<br/>16×16×16 / 指令"]
+            L1["L1 512KB"] --> L0AB["L0A / L0B 各 64KB"] --> CU --> L0C["L0C 128KB（A5:256KB）"]
+        end
+        subgraph AIV["Vector Core（AIV）"]
+            VE["Vector 矢量单元<br/>SIMD（A5:Regbase+SIMT）"]
+            UB["UB 192KB（A5:256KB）"] --- VE
+        end
+        SC -.发射.-> AIC
+        SC -.发射.-> AIV
+    end
+    GM["GM / HBM（仓库）"] <-->|"MTE2 搬入 / MTE3 搬出"| CORE
+    L0C -.->|"FixPipe 随路量化/激活"| GM
+```
+
+*图5.1.1-1 达芬奇 AI Core 组成与数据流（A2/A3 口径；A5 的 UB/L0C 扩容与 Regbase 见 5.5）*
+
+三点要点帮助初学者建立直觉：
+
+1. **三种计算单元各司其职，形成三条独立执行流水**。Cube 只管矩阵、Vector 只管向量、Scalar 只管控制与发射。官方文档强调 Scalar「可看作一个小 CPU」，但算力弱，重点是发射指令，因此性能调优时要尽量减少 Scalar 上的 `if/else` 分支与变量运算——这与 GPU 上「尽量让 warp 走相同分支、避免 divergence」是同一类思想，只是约束落点不同。
+2. **存储是「软件管理的多级缓冲」，不是「硬件自动管理的缓存」**。AI Core 必须先把数据从外部存储（GM / HBM）显式搬进内部缓冲（L1 / UB / L0），才能计算。这与 GPU「L1/L2 缓存自动管理 + Shared Memory 手动管理」的混合模式形成鲜明对比：昇腾把几乎全部数据移动都交给程序员显式编排，换来可预期的带宽利用率，代价是更高的心智负担。
+3. **搬运单元是异步 DMA 引擎**。MTE（Memory Transfer Engine）发起搬运后立即返回，Scalar 继续干别的，「发起 ≠ 完成」。这正是后面「双缓冲隐藏搬运延迟」的物理基础。
+
+#### 5.1.2 耦合模式与分离模式：AIC / AIV 的由来
+
+官方文档定义了 AI Core 的两种工作模式，这是理解后续核数与算子核函数划分的前提：
+
+- **耦合模式**：矩阵计算单元与矢量计算单元共用同一个 Scalar 调度单元，部署在同一个 AI Core 上。早期的 Atlas 训练系列、Atlas 推理系列采用此模式。
+- **分离模式**：矩阵单元与矢量单元各自拥有独立的 Scalar 调度单元，分别部署在 **Cube Core** 与 **Vector Core** 上，按 1:N 的比例组合成一个 AI Core（AI Core 核数以 Cube Core 为准）。组合中的 Cube Core 称 **AIC**（AI Cube Core），Vector Core 称 **AIV**（AI Vector Core）。
+
+官方明确列出的工作模式如下（这一点常被二手资料误传，需以官方为准）：
+
+| 产品系列 | 工作模式 |
+|---|---|
+| Atlas 训练系列产品（早期 910） | 耦合模式 |
+| Atlas 推理系列产品（早期 310/710） | 耦合模式 |
+| **Atlas A2 系列产品** | **分离模式** |
+| **Atlas A3 系列产品** | **分离模式** |
+| **Ascend 950PR & 950DT 系列产品（A5）** | **分离模式** |
+| Atlas 200I/500 A2 推理产品 | 耦合 / 分离可配，Ascend C 编程仅支持耦合 |
+
+**重要澄清**：A2、A3、A5 三代**都是分离模式**，并非「A5 才从单核混居演进为分离架构」。分离架构在 A2（910B）时代就已确立；A5 的变化在于 Vector 核内部从 Membase 升级为 Regbase、并新增 SIMD/SIMT 混合编程（见 5.5.2），而不是「耦合→分离」。初学者读二手笔记时务必注意这一区别。
+
+在分离模式下，AIC 与 AIV 之间**通过 Global Memory 传递数据**（2201 架构），即 Cube 算完的结果先写回 GM，Vector 再从 GM 读入处理。这条「GM 中转」的 CV 交互路径，正是 A5 要优化的痛点之一（5.5.4 新增 L0C→UB 直通路）。
+
+> **与 GPU 对比：AIC/AIV vs SM 内的 Tensor Core/CUDA Core**
+> GPU 的一个 SM 内部同时含有 CUDA Core 与 Tensor Core，二者共享 SM 的寄存器堆、Shared Memory 与 warp 调度器，矩阵结果可以**留在寄存器 / Shared Memory 里**直接喂给后续的逐元素运算（如 FlashAttention 在 SM 内完成 QK^T → softmax → PV 的全流程，中间结果不出 SM）。昇腾分离架构下 AIC 与 AIV 是**两个独立的核**，2201 上中间结果要经 GM 中转，跨核同步开销更大；这也是为什么昇腾上的 FlashAttention 类融合算子要专门设计 CV 流水与核间同步（5.8.2），而 A5 干脆新增了 L0C→UB 直通路来缩短这条路径（5.5.4）。
+
+#### 5.1.3 典型数据流与指令流水
+
+官方文档给出两条典型数据流，建议初学者把它们背下来，因为后面所有算子的搬运编排都是这两条路径的变体：
+
+- **Vector 计算数据流**：`GM → UB → Vector → UB → GM`
+- **Cube 计算数据流**：`GM → L1 → L0A/L0B → Cube → L0C → FixPipe → GM`（或 `… → L0C → FixPipe → L1 → GM`）
+
+各搬运单元的通路分工（官方「基本架构」表 2）：
+
+| 搬运单元 | 负责通路 |
+|---|---|
+| MTE1 | L1 → L0A/L0B；L1 → BT Buffer |
+| MTE2 | GM → {L1, L0A/B}（按分形大小搬运，满足 Cache Line 对齐性能更优）；GM → UB |
+| MTE3 | UB → GM；L1 → GM |
+| FixPipe | L0C → {GM/L1}（可随路格式 / 类型转换）；L1 → FP Buffer |
+
+**指令流水与同步**是 NPU 编程的核心机制。Scalar 顺序发射指令，除 Scalar 指令直接执行外，其余指令被分发到独立的分类队列（Vector 队列、Cube 队列、MTE1/MTE2/MTE3 队列等），由对应执行单元异步执行：
+
+- **同一队列内**指令按入队顺序执行；**不同队列之间**可并行执行——这是流水级并行的来源。
+- 每个队列有**队列深度限制**：待执行指令数达到深度上限时，Scalar 再向该队列发射会被阻塞，进而影响整体流水效率。调优时可减少对应队列指令数，或重排流水把受影响的发射提前。
+- 队列间的数据依赖通过**事件同步**控制，官方提供两类 API：
+  - `PipeBarrier`：队列内部屏障，保证前序指令所有读写完成后后续指令才开始。
+  - `SetFlag` / `WaitFlag`：两个队列之间的「锁」机制，必须成对使用且模板参数与事件 ID 完全一致，否则可能导致计算异常或 timeout。
+
+通常开发者基于官方编程模型与范式（如 `TPipe` / `TQue` 队列管理）编程时**不需要手动同步**，框架已代为处理；但理解上述原理有助于设计高性能并行程序，少数场景仍需手动插入同步。
+
+> **与 GPU 对比：指令队列 vs warp 调度**
+> GPU 的延迟隐藏是「硬件自动」的：warp scheduler 每周期从就绪 warp 中挑一个发射，程序员只需保证有足够多的驻留 warp（occupancy）。昇腾的延迟隐藏是「软件显式」的：程序员用双缓冲 + 队列 + 同步原语，亲手把「搬 tile i+1」与「算 tile i」编排成重叠流水。两者目标一致——让「在途数据」盖住「延迟 × 带宽」（Little's Law）——但 GPU 把这件事交给硬件调度器，NPU 把它交给程序员的缓冲设计。因此昇腾算子性能对「缓冲级数、tile 大小、同步插入位置」极其敏感，这些在 GPU 上往往由硬件兜底。
+
+### 5.2 产品命名与软件识别：三代硬件怎么对上号
+
+#### 5.2.1 Atlas 产品系列与芯片的对应关系
+
+初学者查资料时最常见的困惑是「A2 / A3 / A5」「910B / 910C / 950」「Atlas 800T / 800I / 900」到底谁是谁。这里给出一张对照表（产品形态以昇腾官网硬件页为准）：
+
+| 代号 | 芯片 | 典型产品形态 | 架构号 `__NPU_ARCH__` |
+|---|---|---|---|
+| **A2 系列** | 昇腾 910B（含 B1~B4 等裁剪 SKU） | Atlas 800T A2 训练服务器、Atlas 800I A2 推理服务器、Atlas 300I Duo 等 | 2201 |
+| **A3 系列** | 昇腾 910C | Atlas 800T A3 / 800I A3 服务器、Atlas 900 A3 SuperPoD（384 卡超节点） | 2201 |
+| **A5 系列** | 昇腾 950PR / 950DT | Atlas 350 加速卡（950PR）、Atlas 950 SuperPoD（950DT）等 | 3510 |
+
+要点：
+
+- **「A2 / A3 / A5」是 Atlas 产品系列代号**，不是芯片型号本身。同一系列下不同服务器 / 加速卡可能搭载不同裁剪 SKU，核数、频率、内存容量会有差异。
+- **A2 与 A3 在 CANN 软件视角同属 2201 架构**（官方跨代迁移指南明确：A2/A3 的 `__NPU_ARCH__` 均为 2201）。A3 相对 A2 主要是芯片规格 / 封装 / 互联的跃升，而非 AI Core 微架构换代（详见 5.4）。
+- **A5（950PR/DT）才是微架构大改的 3510**，对应官方所称「第三代达芬奇架构」。
+- 950PR 与 950DT **共用同一颗 950 AI Die**，通过搭载不同片上内存与裁剪规格区分定位：PR 面向推荐 / Prefill，DT 面向训练 / Decode（5.5.1）。
+
+#### 5.2.2 `__NPU_ARCH__` 与 soc_version：代码眼中的硬件
+
+硬件差异最终要落到代码里。CANN 提供两套识别机制，分别作用于 Device 侧与 Host 侧：
+
+- **Device 侧：`__NPU_ARCH__` 预处理宏**。它是 AI Core 核函数代码中的编译期宏，标识当前编译目标的架构版本（A2/A3 = 2201，950 = 3510）。开发者用它做**编译期分支隔离**，让同一份源码为不同架构生成不同实现。
+- **Host 侧：SocVersion**。Host 侧算子 Tiling / 调度逻辑通过 SocVersion 区分具体芯片型号（如 `Ascend910B*`、`Ascend910_93`、`Ascend950PR`、`Ascend950DT` 等），决定 Tiling 参数与核函数分支。
+- **运行时查询**：Device 侧可用 `PlatformAscendC::GetCurNpuArch()` 获取架构号枚举（如 `DAV_3510`），用 `GetCoreMemSize()` 获取各级缓冲容量；Host 侧 / 运维可用 `npu-smi info` 查询芯片型号与拓扑。
+
+官方跨代迁移指南给出的**推荐实践**（直接决定算子能否跨代复用）：
+
+```cpp
+// Device 侧：用 __NPU_ARCH__ 做编译期隔离
+#if __NPU_ARCH__ == 3510
+    // A5 专属：Regbase / SIMT / 新数据通路实现
+#else
+    // A2/A3（2201）实现
+#endif
+```
+
+官方同时列出**应避免的写法**（否则需自行保证兼容性）：
+
+1. 使用非公开接口 / 结构体（如 `impl` 目录下的实现细节）；
+2. **对芯片规格硬编码**（如写死 `MAX_UB_SIZE = 256*1024`）——应改用 `GetCoreMemSize` 查询，因为 A2/A3 的 UB 是 192KB 而 A5 是 256KB，硬编码会在跨代时出错；
+3. 直接使用编译器 BuiltIn API（如 `copy_gm_to_ubuf(...)`）——应使用兼容的公开 API。
+
+> **与 GPU 对比：`__NPU_ARCH__` vs `__CUDA_ARCH__`**
+> 这套机制与 CUDA 的 `__CUDA_ARCH__` 宏（如 800 = A100、900 = H100）几乎一一对应：都是 Device 侧编译期架构宏，用于为不同硬件生成不同代码路径。差异在于：GPU 生态里大量算子靠「重编译 + PTX JIT」就能跨代运行，硬件向后兼容性强；昇腾官方明确指出「**无法保证所有接口仅通过重编译就完全跨代兼容**」，因为每代微架构有独特特性（如 3510 删除了 GM→L0A/B 直通路），必须用 `__NPU_ARCH__` / SocVersion 显式隔离。这意味着昇腾算子的跨代移植成本通常高于 CUDA，也是 5.8.3 要专门讲迁移清单的原因。
+
+### 5.3 A2 系列：2201 架构基准详解
+
+A2（昇腾 910B）是理解后续两代的基准。本节把 2201 架构的计算、存储、搬运、约束讲透，A3 与 A5 的差异都以此为参照系。
+
+先给一张 A2（2201）的整体架构与数据流图，建立「分离架构 + 显式搬运」的全局印象（参照 CANN 官方「基本架构」与「NPU 架构版本 220x」架构图）：
+
+[图5.3-1 A2（2201）架构与数据流：Cube/Vector 分离部署，数据经 MTE 显式搬运；AIC 与 AIV 之间无直通路，CV 交互须经 GM 中转（FixPipe→GM→MTE2→UB）](resources/chapter5/chapter5.3-a2_architecture.html)
+
+读图抓三条主线：① **Cube 通路** GM→L1→L0A/L0B→Cube→L0C→FixPipe→GM，操作数走专用缓冲而非寄存器；② **Vector 通路** GM→UB→Vector→UB→GM，操作数全在 UB；③ **两条通路各自独立**，由 Scalar 发射指令、用同步原语协调，搬运（MTE）与计算（Cube/Vector）异步重叠。这张图是后续 A3/A5 所有改动的参照系。
+
+#### 5.3.1 整芯片规格：算力、内存与互联
+
+以昇腾官网 **Atlas 800I A2 推理服务器**（8 卡）官方规格为锚点：
+
+| 规格项 | Atlas 800I A2（整机 8 卡） | 单卡折算（推算） |
+|---|---|---|
+| AI 算力 FP16 | 2.24 PFLOPS | ≈ 280 TFLOPS |
+| AI 算力 INT8 | 4.48 POPS | ≈ 560 TOPS |
+| NPU | 8 × 昇腾 910 | 单卡 1 颗 |
+| 片上内存（HBM） | — | 典型 64 GB（公开口径，随 SKU） |
+| 互联 | NPU 全互联（HCCS） | 整机互联带宽 392 GB/s（官网） |
+
+*表5.3.1-1 Atlas 800I A2 整机规格与单卡折算（单卡值为整机 ÷8 推算，随 SKU）*
+
+**口径提醒**：910B 有 B1~B4 等裁剪 SKU，核数 / 频率 / L2 / HBM 递减，单卡 FP16 算力在不同 SKU 上约 270~375 TFLOPS 不等（公开口径）。上表「单卡折算」由官方整机规格 ÷ 8 得到，仅供建立数量级直觉，**实际以 `npu-smi info` 与 `GetCoreMemSize` 实测为准**。A2 典型核数组成为 24 AIC + 48 AIV（即 1:2 分离模式，公开口径，随 SKU 裁剪）。本书第七章 7.2 的账本以 **910B2（353 TFLOPS / 1.6 TB/s）** 为 A2 代表口径，本章与之对齐。
+
+**教读者算「算存比」**：判断一个算子是计算瓶颈还是访存瓶颈，关键看「峰值算力 / 峰值带宽」这个比值（单位 FLOP/Byte，即 Roofline 的脊点）：
+
+```text
+A2 脊点 ≈ FP16 算力 / HBM 带宽 ≈ 353×10¹² / 1.6×10¹² ≈ 221 FLOP/Byte（910B2 口径，见 7.2）
+```
+
+含义：一个算子若每从 HBM 读 1 字节能做超过 ~221 次浮点运算，才可能吃满算力（计算受限）；否则卡在带宽（访存受限）。GEMM 的算术强度随矩阵增大而升高（容易计算受限），而向量加法、Softmax、LayerNorm 的算术强度只有 O(1)（必然访存受限）。这个比值在 5.6.2 会用来对比三代瓶颈迁移，完整 Roofline 账本见第七章 7.2。
+
+> **与 GPU 对比：A2 vs A100**
+> NVIDIA A100（SXM，80GB）官方规格：FP16 Tensor 算力 312 TFLOPS（稠密）、HBM2e 带宽 2.0 TB/s，脊点 ≈ 156 FLOP/Byte。可见 A2 与 A100 在 FP16 算力与带宽上处于同一数量级，脊点相近——这意味着**同一个算子在两平台上的「计算/访存瓶颈归属」大体一致**，差异主要来自微架构（warp vs 流水）与数据类型生态，而非「谁天生更适合某类算子」。
+
+#### 5.3.2 Cube 核：16×16 分形矩阵乘与数据排布
+
+Cube 是达芬奇的矩阵引擎。官方定义：**以 FP16 为例，Cube 每次执行可完成两个 16×16 矩阵的乘法**。更准确地说，一条 Cube 指令（Mmad）完成的是 `16×16×16` 的乘加块——左矩阵 16×16、右矩阵 16×16，沿 K 方向 16 个元素累加，输出 16×16 结果块：
+
+```text
+单条 Cube 指令（FP16）：C[16×16] += A[16×16] × B[16×16]
+  乘加次数 = 16 × 16 × 16 = 4096 MAC
+  浮点运算 = 4096 × 2 = 8192 FLOP
+```
+
+由官方峰值反推逐拍算力（教学口径）：950DT 满配 Cube FP16 峰值 486 TFLOPS = 36 核 × 8192 FLOP/拍 × 频率，解得频率 ≈ 1.65 GHz，即**每个 Cube 核每拍完成 4096 次 FP16 乘加**。A2 的 Cube 基本算块同样是 16×16×16（这一基本块从 910B 到 950 保持稳定），差异在核数与频率。
+
+官方 `asc_mmad` API 文档进一步给出操作数形状：左矩阵 A 存 L0A、形状 M×K、按 Nz（ZZ）分形 16×K0；右矩阵 B 存 L0B、形状 K×N、按 Zn 分形 K0×16；FP16 时 K0=16。即一条 Mmad 沿 K 方向每次吃 16 个元素、续块累加。每条指令的实际拍数可查官方「Cube 指令理论性能汇总」，不必自行假设。
+
+下图参照官网「基本架构」中「Cube 计算单元数据访问」图：左矩阵从 L0A、右矩阵从 L0B 喂入 Cube，结果累加进 L0C——**操作数与结果各走专用缓冲，这是达芬奇与 GPU「操作数在寄存器」的根本区别**：
+
+[图5.3.2-1 Cube 计算单元数据访问（参照官网「基本架构」图3）：一条 Mmad 指令算一个 16×16×16 块](resources/chapter5/chapter5.3.2-cube_data_access.html)
+
+大矩阵乘正是把这条指令**沿 K 方向反复累加**：`C[16×16] = Σ_k A[16×16]_k × B[16×16]_k`，每个 k 是一个 16×16×16 分形块。M/N 方向则把输出切成多个 16×16 块分给不同核——这就是第六章/第七章 Tiling 的硬件原点。
+
+**分形（Fractal）数据排布**是 Cube 的硬性要求。官方架构规格文档规定 L0A/L0B/L0C 推荐采用以下分形格式：
+
+| 缓冲 | 推荐分形格式 | 存放内容 |
+|---|---|---|
+| L0A | FRACTAL_ZZ | 左矩阵 |
+| L0B | FRACTAL_ZN | 右矩阵 |
+| L0C | FRACTAL_NZ | 矩阵乘结果 / 中间结果 |
+| L1 | 推荐 FRACTAL_NZ | 中转，搬入 L0 时再转 ZZ/ZN，降低转换开销 |
+
+*表5.3.2-1 L0A/L0B/L0C/L1 推荐分形格式（据官方架构规格文档）*
+
+「分形排布」到底改了什么？下图把一条数据从 GM 到乘法器的**格式转换链路**画出来：逻辑上行优先的 ND 矩阵，先被切成 16×16 小块并重排成 NZ（让每个分形块在地址上连续），搬入 L0 时再转成 Cube 要的 ZZ/ZN：
+
+[图5.3.2-2 分形数据排布转换链路：ND→NZ→ZZ/ZN，16×16 分形块是搬运与计算的基本单位](resources/chapter5/chapter5.3.2-fractal_layout.html)
+
+「分形」可以理解为：把一个大矩阵按 16×16 小块切分，并按硬件友好的顺序重新排布（类似把矩阵切成瓷砖再按特定次序铺好）。**对算子的直接影响**：输入矩阵的 M、N、K 维度若不是 16 的倍数，就要 padding 补齐或掩码处理尾块；数据从 GM 搬入 L1/L0 时往往要做 ND→NZ 等格式转换。这与 GPU Tensor Core 要求矩阵维度对齐到 mma 指令形状（如 m16n8k16）是同一类约束，只是昇腾的分形格式更显式、转换路径更长。
+
+> **与 GPU 对比：Cube vs Tensor Core**
+> GPU 的 Tensor Core 通过 `mma.sync`（warp 级）或 `wgmma`（Hopper warp-group 级）指令做矩阵乘，操作数来自**寄存器**，结果也留在寄存器，维度对齐到指令形状（Ampere FP16 为 m16n8k16）。昇腾 Cube 的操作数来自**专用缓冲 L0A/L0B**（而非通用寄存器），结果进 L0C，且必须按 ZZ/ZN/NZ 分形排布。差异后果：GPU 上矩阵 tile 的排布由编译器 / 库（cuBLAS、CUTLASS）在寄存器层面隐式处理；昇腾上程序员要显式管理 ND↔NZ 转换与 L1→L0 的分形搬运，搬运编排本身成为性能关键。
+
+#### 5.3.3 Vector 核与 UB：192KB 的 bank 世界
+
+Vector 负责逐元素与归约运算，采用 **SIMD** 模型：一条向量指令对多个操作数做同一运算，支持多次迭代（repeat）与带间隔（stride）访问。官方规定 **Vector 的所有源 / 目的数据都必须在 UB 中**，首地址与操作长度通常要求 **32B 对齐**。
+
+**UB 的 bank 结构**（官方「避免 bank 冲突（2201）」与「Vector 逻辑架构」文档）：
+
+```text
+A2/A3 UB 总容量 = 192 KB
+  = 16 个 bank group × 3 个 bank × 4 KB
+  = 48 个 bank，每 bank 128 行 × 32 B
+Vector 每拍可从「每个 bank group」读 / 写一行（32 B）
+```
+
+bank 与 bank group 的归属关系如下图（组 g 含 bank g、g+16、g+32，例如 bank15/31/47 同属一组）——**冲突发生在「同组」而非「同 bank」粒度**，这是地址优化要错开的对象：
+
+[图5.3.3-1 A2/A3 UB 的 bank 结构：每拍每个 bank group 可供一行（32B），16 组合计峰值 512B/拍；多读写落同组即冲突](resources/chapter5/chapter5.3.3-ub_bank.html)
+
+由此可得两个关键数字：
+
+- **UB 峰值访问带宽** = 16 bank group × 32 B = **512 B/拍**（这是 UB 能供给的上限）。
+- **单条向量指令的操作数宽度**：一个 repeat 含 8 个 DataBlock × 32 B = 256 B = **128 个 FP16 元素**，即 A2 Vector 每拍处理 128 个 FP16（256 B），对应「128 lane」的教学说法。
+
+**bank 冲突**是 Vector 算子的头号性能陷阱。当多个读写同时落到同一 bank 或 bank group 时须排队，官方分三类：
+
+| 冲突类型 | 触发条件 |
+|---|---|
+| 读写冲突 | 读与写同时访问同一 bank |
+| 写写冲突 | 多个写同时访问同一 bank group |
+| 读读冲突 | 多个读同时访问同一 bank group |
+
+官方给出的经典优化案例（ND→NZ 转换，tile 144×128 half）：原始实现搬运步长 144，8 个 DataBlock 同落一个 bank group，单条 Copy 从 1 拍拉长到 8 拍；优化时**给 NZ 矩阵多申请 256B（一行 UB）、把步长改为 145**，使 8 个 DataBlock 分散到不同 bank group，单条 Copy 回到 1 拍。这个「加一行、步长 +1」的技巧是昇腾 Vector 调优的标志性手法。
+
+> **与 GPU 对比：UB bank vs Shared Memory bank**
+> GPU 的 Shared Memory 也分 bank（32 个 bank × 4 B），同样有 bank conflict，优化手法（padding 错开地址）与昇腾如出一辙。差异在于：GPU 的寄存器堆（每 SM 256 KB）是 Vector 类运算的主战场，Shared Memory 主要用于线程间共享；昇腾没有通用寄存器堆（2201 是 Membase），**UB 同时承担了「寄存器 + Shared Memory」的双重角色**，所有 Vector 操作数都在 UB 里进出，因此 UB 的容量与 bank 冲突对性能的影响比 GPU 的 Shared Memory 更直接、更全局。A5 引入 Register File 正是为了缓解这一点（5.5.2）。
+
+#### 5.3.4 对齐与搬运约束
+
+官方架构规格文档给出 2201 各存储单元的最小访问粒度（对齐要求），这张表是算子 Tiling 与地址计算的硬约束：
+
+| 核 | 存储单元 | 对齐要求 |
+|---|---|---|
+| AIV | Unified Buffer | 32 Byte |
+| AIC | L1 Buffer | 32 Byte |
+| AIC | L0A Buffer | 512 Byte |
+| AIC | L0B Buffer | 512 Byte |
+| AIC | L0C Buffer | 64 Byte |
+| AIC | BiasTable Buffer | 64 Byte |
+| AIC | Fixpipe Buffer | 64 Byte |
+
+搬运约束（官方）：
+
+- 搬入 UB 的数据按 **DataBlock（32B）** 对齐；其余存储单元搬运必须按**分形要求**对齐。
+- 例如 L1→L0A 需把 NZ 转为 ZZ，搬运大小要按分形对齐；**若 L1 剩余空间不足 1 个分形，硬件执行会异常**。
+- MTE2 从 GM 搬运时满足 **Cache Line 对齐**性能更优；L2 Cache 以 Cache Line 为单位加载，不同硬件 Cache Line 大小不同（128/256/512 B）。
+
+各级缓冲容量：**官方只统一公布 UB 与 L0C**；L1/L0A/L0B 官方不列统一表，要求用 `GetCoreMemSize` 查询。下表 L1/L0 数值为公开口径示意，不写死：
+
+| 缓冲 | A2/A3 容量 | 口径 | 用途 |
+|---|---|---|---|
+| L1 Buffer | 512 KB | 公开口径，以查询为准 | Cube 输入中转 |
+| L0A / L0B | 64 KB / 64 KB | 公开口径，以查询为准 | Cube 左 / 右矩阵操作数 |
+| L0C | 128 KB（16 bank × 8 KB） | 官方确认 | Cube 累加 / 中间结果 |
+| UB（每 AIV） | 192 KB | 官方确认 | Vector 工作区 |
+
+> **与 GPU 对比：对齐约束的「显式程度」**
+> GPU 上对齐主要影响访存合并（coalescing）与 Tensor Core 操作数布局，多数由编译器 / 库处理，越界访问通常只是性能下降或触发可捕获的错误。昇腾的对齐是**硬性正确性约束**：分形不足、地址不对齐会直接导致硬件执行异常。因此昇腾算子必须在 Tiling 阶段就把「16 倍数分形、512B/64B/32B 对齐」算清楚，尾块处理（padding / 掩码 / 回绕）是必选项而非可选优化。
+
+#### 5.3.5 FixPipe 随路计算：免费的量化与激活
+
+FixPipe 是位于 AIC 内部、配合 Cube 的**硬件化随路加速模块**，在 L0C 输出通路上「顺带」完成若干后处理，不占用 Vector 算力。官方列出的能力：
+
+- **量化 / 反量化**：S32→FP16、S32→S32、S32→S4、S32→S8、S32→S16、FP32→FP16、FP32→BF16、FP32→S8、FP32→S4、FP32→FP32。
+- **激活**：ReLu、PReLu、Leaky ReLu 等。
+- **数据格式转换**：NZ→ND；通过 Channel merge / Channel split 做分形大小转换（如 S8 时 16×16→16×32，S4 时 16×16→16×64，FP32 时 16×16→16×8）。
+
+**对算子的意义**：INT8 GEMM 的结果在 L0C 是 INT32，若下一层需要 FP16，可在 FixPipe 搬出时**随路反量化**为 FP16，省掉一次专门的 Vector 反量化 kernel；Relu 激活也可随路完成。这就是「免费的量化与激活」——把后处理折叠进搬运通路。A2/A3 上做低比特推理主要依赖这条「INT8 计算 + FixPipe 随路反量化」路径，因为 Cube 原生不支持 FP8（5.7.4 会与 A5 原生低精度对比）。
+
+> **与 GPU 对比：FixPipe vs Epilogue 融合**
+> GPU 上类似的后处理融合叫 **epilogue fusion**（如 CUTLASS 在 GEMM 尾部融合 bias/激活/量化），但它是在 SM 内用 CUDA Core/Tensor Core 计算完成的，仍占计算资源。昇腾 FixPipe 是**搬运通路上的专用硬件**，随路转换几乎不额外占计算拍——这是 DSA「把常见后处理硬化进数据通路」的典型体现，也是昇腾 INT8 推理能效优势的来源之一。
+
+### 5.4 A3 系列：同架构下的规格跃升
+
+#### 5.4.1 整芯片规格与超节点形态
+
+A3（昇腾 910C）的官方规格锚点（昇腾官网 / 华为企业业务页）：
+
+| 规格项 | 官方数据 | 来源 |
+|---|---|---|
+| Atlas 800I A3（8 卡）FP16 | 4.48 PFLOPS（单卡折算 ≈ 560 TFLOPS） | 官网 800I A3 页 |
+| Atlas 800T A3 片上内存 | 8 × 128 GB，带宽 3.2 TB/s | 官网 800T A3 页 |
+| NPU 点对点互联 | 784 GB/s | 官网 800I A3 页 |
+| Atlas 900 A3 SuperPoD | 307.2 / 288.7 / 240.3 PFLOPS FP16，支持 16~384 卡逻辑超节点 | 官网 900 A3 页 |
+
+由 SuperPoD 满配反推单卡（推算）：307.2 PFLOPS ÷ 384 卡 ≈ **800 TFLOPS FP16/卡**（满配 SKU）；不同 SKU 单卡约 560~800 TFLOPS。可见 A3 单卡 FP16 算力约为 A2 的 2 倍量级，HBM 容量翻倍（64→128 GB）、带宽翻倍（~1.6→3.2 TB/s）。
+
+**超节点是 A3 的标志性形态**：Atlas 900 A3 SuperPoD 把最多 384 颗 910C 通过高速总线连成「逻辑上一台计算机」，提供 300 PFLOPS 级 FP16 算力与 384×128 GB 的统一内存视图。这为大规模 MoE 专家并行、超长上下文 KV Cache 共享提供了硬件基础。
+
+A3 的架构要点是「**微架构不动、规格与互联放大**」，下图据此画出（双 Die 内部细节官方未公开，按公开口径示意）：
+
+[图5.4.1-1 A3（910C）架构示意：每 Die 沿用 A2 的 2201 微架构，靠双 Die 合封翻倍规格、靠超节点总线放大互联——变的是「规模」而非「核内结构」](resources/chapter5/chapter5.4.1-a3_dualdie_superpod.html)
+
+对照图5.3-1 可见：A3 单个 Die 内的 Cube/Vector/Buffer/通路与 A2 几乎一致，所以核内算子代码可复用；真正新增的是 Die 间互联与超节点尺度，这正是 5.4.3 通算融合算子的硬件舞台。
+
+#### 5.4.2 A3 与 A2 的同与异：微架构不变，规格改变
+
+**这是本章最需要纠正误解的一节。** 官方跨代迁移指南明确：A2 与 A3 的 `__NPU_ARCH__` **同为 2201**。这意味着：
+
+- **AI Core 微架构相同**：Cube 仍是 16×16×16 基本块，Vector 仍是 Membase SIMD，UB 仍是 192 KB（16 BG×3 bank×4 KB），L0C 仍是 128 KB，对齐约束、分形格式、FixPipe 能力、指令队列与同步机制都与 A2 一致。
+- **变的是芯片级规格**：核数、频率、HBM 容量 / 带宽、互联带宽、封装（910C 为双 Die 合封，公开口径）等。官方未公开 910C 双 Die 内部的细粒度核数 / 缓存，相关数值应标注为推算。
+
+**对算子的实际影响**——从 A2 迁移到 A3，真正需要改的不是微架构相关代码，而是：
+
+1. **核数相关的 Tiling**：A3 核数更多，`blockDim` 与每核分片要重新计算；若硬编码了 A2 核数会出错。
+2. **带宽 / 容量相关的缓冲策略**：HBM 带宽翻倍后，原本访存受限的算子可能转向计算受限，双缓冲深度与 tile 大小的最优值会变。
+3. **通信拓扑**：超节点内互联带宽 / 拓扑变化，影响分布式算子的通信编排（5.4.3）。
+
+而 Cube/Vector 指令、分形排布、UB bank 优化、同步原语等**微架构相关代码可基本复用**——这正是「同为 2201」的红利。
+
+> **与 GPU 对比：A3 vs A2 类比 H100 vs A100**
+> 这个关系类似 NVIDIA H100 相对 A100：同为各自世代的旗舰，SM 微架构有演进但编程模型（CUDA）连续。区别在于 H100 相对 A100 是**微架构换代**（新增 TMA、wgmma、FP8、线程块集群），而 A3 相对 A2 在 CANN 视角是**同架构规格放大**（微架构号不变）。所以 A2→A3 的算子移植成本，通常低于 A100→H100 的移植成本；昇腾真正的「微架构换代移植」发生在 A2/A3→A5（2201→3510），那才是需要大改的时刻（5.5、5.8）。
+
+#### 5.4.3 对算子的影响：跨卡搬运与通算融合
+
+A3 的互联升级催生了新的算子形态。官方架构规格文档指出：在 A2 训练 / 推理系列上，`DataCopy` 类接口支持**跨卡数据搬运，但仅支持 HCCS 物理链路**（可用 `npu-smi info -t topo` 查询 HCCS 通路）。A3 在此基础上把点对点互联提升到 784 GB/s 并扩展为超节点总线。
+
+这直接支撑了**通算融合（通信 + 计算融合）算子**。CANN 开源算子库 ops-transformer 中的 MoE 类算子（如 `MoeDistributeDispatch` / `MoeDistributeCombine`、`aclnnMoeDistributeDispatchV2`）官方标注同时支持 A2 / A3 / 950DT，并针对 A3 给出产品特定约束。这类算子把「专家路由的 All-to-All 通信」与「专家 GEMM 计算」融合编排，用超节点的高带宽低时延换取 MoE 推理吞吐——是「硬件互联升级 → 算子形态创新」的典型例子。
+
+> **与 GPU 对比：HCCS/超节点 vs NVLink/NVSwitch**
+> GPU 侧对应物是 NVLink + NVSwitch（H100 NVLink 4.0 单卡 900 GB/s 双向）与 GB200 NVL72 机柜级超节点。昇腾 A3 超节点（384 卡）与 NVIDIA GB200 NVL72（72 GPU）走的是同一条「用高速互联把多芯片连成逻辑单机」的路线，差异在规模与协议（昇腾用自研 HCCS / 灵衢，NVIDIA 用 NVLink）。对算子而言，两者都让「跨芯片访问远端内存」的代价大幅下降，从而催生通算融合、专家并行、KV Cache 共享等新型分布式算子。
+
+### 5.5 A5 系列（Ascend 950PR/DT）：3510 架构跃迁
+
+A5 是三代中唯一的**微架构换代**（2201→3510，官方称「第三代达芬奇架构」）。本节依据官方《昇腾 950 NPU 架构白皮书》与 CANN「2201 到 3510 架构变更」文档，逐项讲清变了什么、为什么变、对算子意味着什么。
+
+#### 5.5.1 芯片形态与整芯片规格
+
+**Chiplet UMA 封装**（白皮书）：昇腾 950 是多 Die 合封芯片，整芯片合封 **2 个 AI Die + 2 个 IO Die + 8 个（PR）或 4 个（DT）高速片上内存模块**，通过 D2D Clink 与 Memory Interface 连接，构成一个**内存统一访问（UMA）**整体。950PR 与 950DT **共用同一颗 950 AI Die**，靠不同片上内存与裁剪规格区分定位：
+
+- **950PR**：128 GB @ 1.6 TB/s 片上内存，面向高性能推荐、大模型 **Prefill** 阶段、多模态推理（高吞吐）。
+- **950DT**：144 GB @ 4 TB/s 片上内存，面向大模型**全量训练 + Decode**（高带宽，突破内存墙）。
+
+**AI 子系统**：满配 950DT 含 **36 个 AI 子系统**，每个 = **1 Cube Core + 2 Vector Core**（仍是 1:2 分离模式）；另含 4 个 AI CPU Cluster（自研 Linx816，ARMv8-A 双线程）、4 个 DVPP 媒体子系统、128 MB 统一 L2、STARS2.0 调度。
+
+A5 的芯片形态从「单 Die」变为「Chiplet 合封 + 统一内存」，下图据白皮书架构示意图画出：
+
+[图5.5.1-1 昇腾 950 Chiplet UMA 架构（据白皮书）：2 AI Die + 2 IO Die + 片上内存模块合封，统一 L2 与统一内存访问；PR/DT 共用 AI Die，靠内存模块区分定位](resources/chapter5/chapter5.5.1-a5_chiplet.html)
+
+与 A2/A3 相比，A5 在「芯片封装」与「核内微架构」两个层面同时换代：封装上是 Chiplet UMA（本图），核内是 Regbase Vector + 新数据通路（5.5.2、5.5.4）。下面先看核内变化最大的 Vector 核。
+
+官方规格表（满配列，括号内为裁剪 SKU；来源：白皮书表 3-1 与官网硬件页）：
+
+| 规格项 | 昇腾 950PR | 昇腾 950DT |
+|---|---|---|
+| Cube Core 数 | 32（/28） | 36（/32/28） |
+| Vector Core 数 | 64（/56） | 72（/64/56） |
+| Cube MXFP4 | 1730 TFLOPS（/1513） | 1946 TFLOPS（/1730/1513） |
+| Cube FP8/HiF8/MXFP8 | 865 TFLOPS（/756） | 973 TFLOPS（/865/756） |
+| Cube INT8 | 865 TOPS（/756） | 973 TOPS（/865/756） |
+| Cube BF16/FP16 | 432 TFLOPS（/378） | 486 TFLOPS（/432/378） |
+| Cube TF32 | 216 TFLOPS（/189） | 243 TFLOPS（/216/189） |
+| Vector FP16/BF16 | 54 TFLOPS（/47） | 60 TFLOPS（/54/47） |
+| Vector FP32 | 27 TFLOPS（/23） | 30 TFLOPS（/27/23） |
+| 片上内存 | 128 GB @ 1.6 TB/s | 144 GB @ 4 TB/s |
+| L2 Cache | 128 MB（/112） | 128 MB |
+| 互联 | HiLink 2 TB/s + 灵衢 UB2.0 + PCIe5.0 | 同左 |
+
+*表5.5.1-1 昇腾 950PR/DT 官方规格（满配列，括号为裁剪 SKU；据 950 白皮书表 3-1 与官网硬件页）*
+
+**精度倍数关系**（位切分原理）：Cube 的 FP16 : FP8/INT8 : MXFP4 = **1 : 2 : 4**，TF32 = ½。这不是巧合，而是乘法阵列「位切分」的必然结果——宽格式把多个小粒度乘加单元并联成宽乘法器，窄格式让它们各自独立干活，吞吐天然成 2 的幂倍数。GPU Tensor Core 的 FP16:FP8:FP4 = 1:2:4 同理。
+
+> **与 GPU 对比：950DT vs H100/B200**
+> H100 SXM 官方 FP16 Tensor 稠密算力约 989 TFLOPS、FP8 约 1979 TFLOPS、HBM3 80 GB @ 3.35 TB/s。950DT 满配 Cube FP16 486 TFLOPS、FP8 973 TFLOPS、144 GB @ 4 TB/s。单看 FP16 峰值算力 950DT 低于 H100，但**内存容量（144 vs 80 GB）与带宽（4 vs 3.35 TB/s）占优**，且原生支持 MXFP4（2P 级）——这正呼应华为「单芯片算力受制造工艺限制，用大内存 + 高带宽 + 低精度 + 超节点规模化弥补」的公开战略。对算子设计的启示：在昇腾上更应优先用低精度格式与超节点并行来榨取有效算力，而非单纯堆 FP16。
+
+#### 5.5.2 Vector 核革命：Membase → Regbase 与 SIMD/SIMT 混合编程
+
+这是 3510 对算子写法影响最大的变化。官方迁移指南与白皮书：
+
+- **2201（A2/A3）是 Membase**：Vector 操作数全部在 UB 里进出，中间结果也要写回 UB 再读出来。
+- **3510（A5）是 Regbase**：AIV 核新增 **SIMD Register File**，数据从 UB 搬入寄存器后，**中间结果可直接在寄存器里继续计算，不必每步都回写 UB**。官方明确「可以直接对芯片的 Vector 寄存器 Register 进行操作，实现更大的灵活性和更好的性能」。
+- **双发射 SIMD**：Vector 从单发射升级为双发射 Register-Based SIMD，FP16 处理能力较上代翻倍（128 lane → 双发射 2×128，每拍 256 个 FP16 / 512 B；由官方 Vector FP16 峰值 60 TFLOPS ÷ 72 核 ÷ 1.65 GHz ≈ 506 ≈ 512 FLOP/拍反推，教学口径）。
+- **SIMD/SIMT 混合编程**：3510 在 SIMD 基础上**新增 SIMT 编程模式**，支持 SIMD 与 SIMT 混合。SIMT 让每个线程有独立地址空间，更适合推荐算法、多模态等需要灵活寻址的负载。
+
+Membase 与 Regbase 的差别，用一条多步向量链（如 Softmax 的 max→sub→exp→sum）最直观——前者每步都要回 UB 取放，后者把中间量留在寄存器：
+
+[图5.5.2-1 Membase vs Regbase 数据流：Regbase 把多步计算的中间结果留在 SIMD Register File，省掉逐步的 UB 往返与 bank 冲突](resources/chapter5/chapter5.5.2-membase_regbase.html)
+
+**对算子的影响**：
+
+1. 逐元素 / 归约链（如 Softmax 的 max→sub→exp→sum→div）在 Regbase 下可把中间量留在寄存器，**减少 UB 往返与 bank 冲突**，流水更紧凑。
+2. 官方提示「基础 API 部分场景性能降低」「高维切分模式」受影响——因为 Membase 时代为 UB 优化的某些 API 范式在 Regbase 上不再最优，需要按新架构重写（5.8.3）。
+3. SIMT 模式让昇腾第一次能较自然地写「类 CUDA」的灵活寻址算子，缩小了与 GPU 在离散访存 / 复杂控制流上的编程体验差距。
+
+> **与 GPU 对比：Regbase 让昇腾「更像 GPU」**
+> GPU 一直是 Register-Based：CUDA Core 的操作数在寄存器堆，中间结果留寄存器，Shared Memory 只做线程间共享。A2/A3 的 Membase 恰恰相反（UB 承担一切），这是昇腾 Vector 算子写法「别扭」的根源。A5 引入 Register File + SIMT，本质是**向 GPU 的寄存器模型靠拢**，同时保留 SIMD 的高吞吐。可以理解为：A5 的 Vector 核 = 「GPU 式寄存器灵活性」+「达芬奇式 SIMD 吞吐」的融合。写过 CUDA 的开发者在 A5 上会明显感到更顺手。
+
+#### 5.5.3 Cube 核升级：原生低精度与 MX 数据搬运
+
+**新增原生低精度格式**（白皮书）：Cube 原生支持 **FP8（E4M3/E5M2）、HiF8（华为自研）、MXFP8、MXFP4**，以及 TF32。这是 A2/A3 完全没有的能力（A2/A3 Cube 只有 FP16/INT8）。
+
+**MX 块缩放格式解剖**（依据 OCP MX v1.0 规范与白皮书）：以 MXFP4 为例，每 32 个元素共享一个 8-bit 块 scale：
+
+```text
+真实值 = payload(E2M1, 4 bit) × 2^scale(E8M0, 8 bit, 每 32 元素一个)
+存储开销 = 4 + 8/32 = 4.25 bit/参数 ≈ 0.53 Byte
+```
+
+- scale 是 **E8M0 = 纯 2 的幂**（只有阶码没有尾数），因此硬件应用 scale 只需**阶码加法 / 移位，不需要真乘法器**——这是 MX 选 E8M0 的根本原因。
+- Cube 沿 K 累加时要额外做三件事：① 跟踪块边界（每 32 元素换 scale）；② 对乘积做阶码加法 / 移位应用 scale；③ 跨块累加重缩放。**位切分负责 4× 密度，块 scale 专属电路负责数学正确**，两者相加才是规格表里的 MXFP4 算力行。
+- **HiF8** 是第三条路：把动态范围做进 8-bit 编码本身（动态阶码，38 个阶码 vs FP8 E4M3 的 18 个），白皮书原话「与 MXFP8 相比，HiF8 不需要额外的 8 位 MX 缩放因子」，在保持 FP8 高效的同时精度接近 FP16。
+
+**LoadData 的 MX 搬运扩展**（迁移指南）：3510 扩展 LoadData 搬运指令，新增支持 MicroScaling（MX）场景的数据搬运，并新增 DN 分型、Fixpipe NZ2DN 随路转换。
+
+**如实列出官方声明的能力删除项**（迁移指南，初学者易忽略）：
+
+| 删除 / 变更 | 影响 |
+|---|---|
+| Cube 不支持 s4（INT4）类型 | int4b_t 矩阵乘需先 Cast 成 int8_t 再算 |
+| Cube 不支持 L0A 上 ZZ→ZN 分形变换 | L0A 切分场景需重算左矩阵 L0A 地址 |
+| 不支持 4:2 稀疏矩阵计算 | 需用 Vector 做稠密转稀疏 |
+| L1→L0A 不再支持 transpose | 改用 LoadDataWithTranspose 新特性 |
+| 硬件不支持 Subnormal | Ln/Sqrt/Exp 等通过软件仿真，受 `--cce-ftz` 影响 |
+
+**关键结论：A5 原生 4-bit 只有浮点 MXFP4，没有整型 INT4 算力行。** 而生态存量最大的是 GPTQ/AWQ 整型 INT4 权重（W4A8）——这就是「补偿路径」存在的原因，5.7.4 会详解软件如何等价实现 INT4 计算。
+
+> **与 GPU 对比：MXFP4 vs NVFP4**
+> NVIDIA Blackwell 原生 FP4 走 **NVFP4**（每 16 元素一个 E4M3 scale + FP32 张量级 scale，0.5 bit/元素开销，scale 带尾数需真乘法，更准更贵）；昇腾 950 走 **MXFP4**（每 32 元素一个 E8M0 纯 2 的幂 scale，0.25 bit 开销，移位即可，更省硅片）。两者都是「块缩放浮点 4-bit」，差异在块大小与 scale 形式，是精度 / 面积的不同折中。对算子而言，两平台的 FP4 GEMM 都要处理「块 scale 随 K 累加」的逻辑，不能简单套用 FP16 GEMM 的 Tiling。
+
+#### 5.5.4 数据通路重构：删了哪些路、添了哪些路
+
+3510 对搬运通路做了大改（官方「2201 到 3510 架构变更」表 1），这是跨代移植时最容易踩坑的地方：
+
+| 变更 | 对算子的影响 |
+|---|---|
+| **删除 GM → L0A/L0B 直通路** | 原 GM 直搬 L0 需拆成 GM→L1、L1→L0 两步 |
+| **删除 L1 → GM 通路** | 需在 L1 放单位矩阵，用 MMAD 输出到 L0C，再经 Fixpipe 搬出 |
+| **新增 UB → L1 通路** | 数据可直接 UB→L1，无需经 GM 中转 |
+| **新增 L0C → UB 单向通路** | Cube 结果可直接进 UB 给 Vector，无需经 GM 中转（CV 融合关键） |
+| **新增 ND-DMA 指令** | DataCopy 可自由配置多维信息与 Stride，离散 / 多维搬运更灵活 |
+| **DataCopy 支持 loop 模式搬运** | L1↔GM、GM↔UB 通路支持 SetLoopModePara |
+| **删除 L0A/L0B 初始化硬件指令** | Fill 不再支持直接初始化 L0A/L0B 上的 LocalTensor |
+
+*表5.5.4-1 3510 搬运通路增删（据 CANN「2201 到 3510 架构变更」表 1）*
+
+**对算子编排的直接影响**：
+
+- A2/A3 上「GM 直搬 L0」的省事写法在 A5 上**编译 / 运行会失败**，必须改走 L1 中转。
+- A2/A3 上 Cube 结果给 Vector 要经 GM 中转（写 GM→读 GM），A5 可走 **L0C→UB 直通路**，省掉一次 GM 往返——这对 FlashAttention 这类 CV 交替频繁的算子是重大利好（5.5.6、5.8.2）。
+- ND-DMA 让 Gather / Embedding / MoE 路由等**离散、不连续访存**算子能更高效地搬运多维数据。
+
+> **与 GPU 对比：通路重构 vs TMA 演进**
+> GPU 从 A100 到 H100 新增 TMA（Tensor Memory Accelerator）做异步多维搬运，本质也是「把搬运从手写指针算术升级为硬件描述符驱动」。昇腾 3510 的 ND-DMA 与新增 UB→L1 / L0C→UB 通路是同类思路：用更丰富的硬件搬运通路减少软件中转。差异在于 GPU 的通路演进基本是「只增不减」（向后兼容），而昇腾 3510 **删除了部分旧通路**（GM→L0、L1→GM），所以旧算子不能假设通路永远存在——这再次印证昇腾跨代移植需要显式适配。
+
+通路增删落到核内，就是下面这张 3510 AI 子系统图（依白皮书 AI 子系统图与官方变更表重绘；橙色为新增通路）：
+
+[图5.5.4-1 3510（A5）AI 子系统架构：MTE2 只到 L1、L0C→UB 直通路、SSBuffer 共享、Vector 寄存器化](resources/chapter5/chapter5.5.4-a5_core_architecture.html)
+
+读图对照图5.3-1：GM→L0 直搬消失、L1→GM 消失；新增 L0C→UB、UB→L1、SSBuffer，CV 交互不再必须过 GM。
+
+#### 5.5.5 存储层次升级：UB 256KB 与 128MB L2
+
+**UB 扩容与 bank 重构**（官方「Vector 逻辑架构」「避免 bank 冲突 3510」）：
+
+```text
+A5 UB 总容量 = 256 KB（A2/A3 为 192 KB）
+  = 8 个 bank group × 2 个 bank × 16 KB
+  = 每 bank 512 行 × 32 B，低位地址交织
+UB_ADDR[18:0] = { BANK_DEPTH[8:0], BANK[0], BG[2:0], BANK_WIDTH[4:0] }
+每 bank 一拍一读或一写；每 bank group 最多 2读0写 或 1读1写
+每 bank 再分 4 个 subbank（各 8B），仅 gather/scatter 感知
+```
+
+对比 A2/A3 的「16 BG × 3 bank × 4 KB」，A5 改为「8 BG × 2 bank × 16 KB」——bank 更大、group 更少、且**低位地址交织**，冲突规则随之改变：
+
+- **读写冲突**：同 bank 一读一写，或同组「两读一写」。
+- **读读冲突**：同 bank 两读，或同组超过 2 读。
+- **gather/scatter**：同 subbank 不同起始地址才冲突，且会与连续访存 / MTE 指令相互冲突。
+
+因此 A2 的「加一行、步长 +1」在 A5 必须按新结构重推。官方另给三类优化：**读地址重叠由硬件合并为一读**、**把离散数据散到不同 subbank**、**逐列访问改逐行**。
+
+**新增 SSBuffer**（迁移指南）：3510 新增 SSBuffer 核内存储单元，支持 AIC 核与 AIV 核通过 Scalar 访问，为 CV 融合提供另一条共享通道（官方未公布容量，不写死，以实测为准）。
+
+**L0C 同步扩容**（官方 L0C 内存结构文档）：3510 为 256 KB = 16 bank × 16 KB、256 行 × 64 B（2201 为 128 KB = 16 × 8 KB、128 行）；一个 16×16 结果分形占 1024 B，UnitFlag 以 512 B 块管理读写状态，搬出起始地址按 64 B 对齐。更大 L0C 直接支撑 FlashAttention 的更大 tile 与跨块累加。
+
+**128 MB 统一 L2 与 Sector Cache**（白皮书）：
+
+- 采用 Chiplet UMA 统一内存架构，L2 支持**算子可控的 Cache Hint 管理**、按 Way 的 Cache Lock 与驻留策略、CMO（Cache Maintenance Operations），管理粒度精细至 **128 Byte Sector**（512 B Cache Line = 4×128 B Sector）。
+- 官方口径：在**离散小包访问与随机访存**场景下，同带宽条件下性能较上一代提升 **2 倍以上**。
+- 注意一个反直觉点：910B2 的 L2 公开口径约 192 MB，950 反而「变小」到 128 MB，但换来 Sector Cache + 按 Way 锁定 + 更高片上内存带宽，**随机访存有效性能反而翻倍**。这说明 L2 不能只看容量，要看粒度与可控性。
+
+> **与 GPU 对比：Sector Cache vs GPU L2**
+> GPU 的 L2（A100 40 MB / H100 50 MB）是硬件自动管理、对程序员基本透明的缓存。昇腾 950 的 128 MB L2 提供 **Cache Hint / Way Lock / Sector 粒度**的**算子可控**能力，更接近「可编程缓存」——程序员可以主动把权重块锁在 L2 里复用（类似 GPU 的 `cudaStreamSetAttribute` L2 persistence，但粒度更细）。对 MoE 多 expert 复用、Decode 权重驻留等场景，这种可控性是带宽利用率的关键。
+
+#### 5.5.6 同步机制与 CV 融合
+
+3510 在同步与 CV 协作上的增强（迁移指南表 4 + 白皮书）：
+
+- **新增 Mutex**：用于核内异步流水指令之间的同步，功能类似传统 CPU 的锁——锁定指定流水再释放，完成流水间同步依赖。
+- **新增核间同步控制模式**：AIV0 与 AIV1 可**单独触发 AIC 等待**（`CrossCoreSetFlag` ISASI），比 2201 的「两个 AIV 都到齐才放行」更灵活。
+- **CV 融合通路**：白皮书明确「构建 Cube 与 Vector 之间的高效内部数据通路及同步机制，减少数据搬运开销」，配合 5.5.4 的 L0C→UB 直通路。
+
+**官方性能口径**：针对 FlashAttention 等关键算子，通过**融合 Cube-Vector 通路 + 增强 Softmax 计算效率 + 支持 MXFP8/MXFP4**，950 单核性能较上一代提升 **1.5~2 倍**。这组数字的硬件基础正是本节三项：直通路（少搬数据）、Mutex/灵活同步（少等待）、低精度（少算点）。
+
+> **与 GPU 对比：CV 融合 vs SM 内融合**
+> GPU 的 FlashAttention 之所以高效，是因为 QK^T、softmax、PV 全在一个 SM 内用寄存器 / Shared Memory 完成，中间结果不出 SM。昇腾 2201 的 AIC/AIV 分离 + GM 中转天然不利于这种融合；3510 用 L0C→UB 直通路 + SSBuffer + Mutex 把「跨核融合」的代价压到接近「SM 内融合」。可以说 A5 的 CV 融合是在**分离架构的约束下，逼近 GPU 单 SM 融合的数据局部性**——理解这一点，就理解了为什么昇腾 FlashAttention 算子要专门做 CV 流水编排。
+
+#### 5.5.7 灵衢互联与超节点（概览）
+
+A5 的互联是系统级跃迁（白皮书，本节概览、不展开组网细节）：
+
+- **灵衢（Unified Bus, UB）2.0**：单芯片 72 Lane HiLink SerDes（18 个 X4 端口，每端口 4×112 Gbps），对外 IO 带宽峰值 **2 TB/s**；支持 PCIe 5.0 x16、2×400 Gbps UBoE（UB over Ethernet）。
+- **两种内存语义**：**URMA**（异步内存拷贝语义）与 **UB Memory**（同步 Load/Store/Atomic 语义），支持最高 128 TB 的 Host-Device / Device-Device 内存共享访问。
+- **CCU（集合通信计算加速单元）**：硬件卸载集合通信任务，实现计算与通信深度并行，释放 AI Core 算力。
+- **超节点规模**：从上一代 384 卡提升至 **8K（8192）卡**，整体集群支持超 128K 卡。
+
+**对分布式算子的意义**：UB Memory 的同步 Load/Store 语义让「跨芯片访问远端内存」可以像访问本地内存一样编程，配合 CCU 硬件卸载，MoE 专家并行、超长上下文 KV Cache 全局共享、通算融合算子的设计空间大幅扩展。这部分与算子库 ops-transformer 的 MC2（通算融合）类算子直接相关，留待分布式算子章节展开。
+
+> **与 GPU 对比：灵衢 vs NVLink + NVSwitch**
+> 对应 NVIDIA 的 NVLink 5.0（Blackwell 单卡 1.8 TB/s）+ NVSwitch + GB200 NVL72。两者都走「高带宽互联 + 内存语义 + 超节点」路线。昇腾的差异化在于 UB 同时承载计算原生内存语义、IO 语义与网络通信语义（三合一），并以超节点规模化弥补单芯片算力差距。对算子而言，远端内存访问代价的下降是新一代分布式算子设计的共同前提。
+
+### 5.6 三代横向对比与算子瓶颈分析
+
+#### 5.6.1 关键规格一张表
+
+下表汇总三代关键规格（每项标注口径；GPU 列供对照，依据 NVIDIA 官方数据手册）：
+
+| 规格项 | A2 · 910B（典型） | A3 · 910C（满配推算） | A5 · 950PR | A5 · 950DT | GPU 对照（A100 / H100 SXM） |
+|---|---|---|---|---|---|
+| 架构号 | 2201 | 2201 | 3510 | 3510 | SM80 / SM90 |
+| Cube/SM 数 | 24 AIC（公开口径） | ≈2×Die（未公开） | 32 Cube | 36 Cube | 108 SM / 132 SM |
+| Vector 数 | 48 AIV（公开口径） | 未公开 | 64 | 72 | 每 SM 128 FP32（H100） |
+| FP16/BF16 算力 | ≈280 T（整机反推） | ≈800 T（SuperPoD 反推） | 432 T（Cube） | 486 T（Cube） | 312 T / 989 T（Tensor） |
+| INT8 | ≈560 TOPS | ≈1.6 POPS | 865 TOPS | 973 TOPS | 624 / 1979 TOPS |
+| FP8 | 无 | 无 | 865 T | 973 T | 无 / 1979 T |
+| MXFP4 | 无 | 无 | 1730 T | 1946 T | 无 / 无（B200 才有 FP4） |
+| HBM 容量 | 64 GB（公开口径） | 128 GB | 128 GB | 144 GB | 80 GB / 80 GB |
+| HBM 带宽 | ~1.6 TB/s（公开口径） | 3.2 TB/s | 1.6 TB/s | 4 TB/s | 2.0 / 3.35 TB/s |
+| L2 | ~192 MB（公开口径） | 未公开 | 128 MB | 128 MB | 40 MB / 50 MB |
+| UB（每 Vector 核） | 192 KB | 192 KB | 256 KB（可用 248 KB） | 256 KB（可用 248 KB） | 寄存器堆 256 KB/SM + SMEM 228 KB |
+| L0C | 128 KB | 128 KB | 256 KB | 256 KB | —（结果在寄存器） |
+| 互联 | HCCS | HCCS / 超节点 784 GB/s | 灵衢 2 TB/s | 灵衢 2 TB/s | NVLink 600 / 900 GB/s |
+| 超节点 | 服务器级 | 384 卡 | 8K 卡 | 8K 卡 | NVL72（72 GPU） |
+
+*表5.6.1-1 昇腾三代关键规格横向对比（GPU 列据 NVIDIA 官方数据手册；存储口径与 2.5.2 表2.5.2-1、7.2 同源）*
+
+**读表要点**：
+
+- 缓存的最大单点升级在 **L0C 与 UB**（128→256 KB、192→256 KB），是 950 面向 FlashAttention / 大 tile 的直接体现；**L1/L0A/L0B 三代基本没动**——达芬奇 16×16×16 基本算块从 910B 到 950 保持稳定。
+- A2→A3 是**同架构规格放大**（算力 / 内存 / 互联翻倍），A3→A5 是**微架构换代**（低精度原生、Regbase、通路重构）。
+- A5 的 FP16 峰值低于 H100，但内存容量 / 带宽与 MXFP4 占优，体现「低精度 + 大内存 + 超节点」的差异化路线。
+
+#### 5.6.2 算存比与典型算子的瓶颈迁移
+
+用各代「算力 / HBM 带宽」估算 Roofline 脊点（与第七章 7.2 表7.2.2-1 同口径；A3 为推算）：
+
+| 平台 | 脊点（FLOP/Byte） | 含义 |
+|---|---|---|
+| A2·910B2 | ≈221（FP16） | 算术强度 >221 才可能计算受限 |
+| A3·910C | ≈250（FP16，推算） | 带宽翻倍但算力也翻倍，脊点略升 |
+| A5·950DT | ≈122（FP16） | 带宽 4 TB/s 大幅拉低脊点 |
+| A5·950DT | ≈243（FP8） | 低精度算力 2×，脊点回升 |
+| A5·950DT | ≈487（MXFP4） | 低精度算力 4×，脊点进一步回升 |
+
+*表5.6.2-1 三代 Roofline 脊点（A5 低精度脊点见 7.2 表7.2.2-1）*
+
+四类典型算子的瓶颈归属与三代迁移：
+
+| 算子 | 算术强度 | A2/A3 瓶颈 | A5 变化 |
+|---|---|---|---|
+| GEMM（大 M/N/K） | 高，随规模升 | 计算受限 | MXFP4 把算力抬 4×，更易计算受限；需块 scale 编排 |
+| Softmax / LayerNorm | O(1) | 访存受限 | 带宽提升缓解；Regbase 减少 UB 往返 |
+| FlashAttention | 中（融合后升） | CV 中转 + 访存 | L0C→UB 直通路 + MXFP8 使单核 1.5~2× |
+| Embedding / Gather | 极低（离散访存） | 访存受限 + 随机访问低效 | 128B Sector + ND-DMA 使随机访存有效带宽翻倍 |
+
+**核心洞察**：A5 的大带宽（4 TB/s）把 FP16 脊点拉低，意味着**更多算子在 A5 上从「访存受限」转向「计算受限」**——这时低精度（MXFP4/FP8）的价值才真正显现：它把算力天花板抬高，让原本「带宽吃饱、算力闲着」的算子能继续提速。这解释了为什么 A5 把低精度原生支持作为头号卖点。
+
+> **与 GPU 对比：瓶颈分析方法通用**
+> Roofline / 算存比这套分析方法在 GPU 与 NPU 上完全通用——都是「算力峰值 vs 带宽峰值」决定脊点，算子算术强度决定落在哪一侧。差异在于：GPU 上还要考虑 occupancy（驻留 warp 是否够藏延迟），NPU 上要考虑缓冲级数与流水编排是否够藏搬运延迟。瓶颈定位的「尺子」相同，「调优旋钮」不同。
+
+### 5.7 硬件约束如何塑造算子设计
+
+本节把前三节的硬件事实「翻译」成算子设计的具体约束，是连接硬件与第七章 Tiling 的桥梁。
+
+#### 5.7.1 形状与对齐约束：分形、bank 与尾块处理
+
+汇总三代的关键约束：
+
+- **Cube 分形**：矩阵 M/N/K 需对齐到 16 的倍数（基本算块 16×16×16）；L0A/B 按 512B、L0C 按 64B 对齐；L0A/B/C 用 ZZ/ZN/NZ 分形排布。
+- **Vector / UB**：操作数 32B 对齐；UB bank 结构决定冲突分布（A2/A3：16 BG×3 bank；A5：8 BG×2 bank）。
+- **搬运**：搬入 UB 按 DataBlock（32B）对齐，其余按分形对齐；L1 剩余不足 1 分形会硬件异常。
+
+**尾块处理的三种手法**（与第三章 Triton 的掩码 / 回绕思想相通）：
+
+1. **padding 补齐**：把非 16 倍数维度补到 16 倍数，补零参与计算但不影响结果（GEMM 的 K 方向补 0 最安全）。
+2. **掩码保护**：搬入 / 搬出时用 mask 屏蔽越界元素（Vector 算子常用）。
+3. **取模回绕**：M/N 方向用 `% M` 回绕读垃圾数据，只要最终写回时掩码屏蔽即可（Triton 教程 03 的经典手法，昇腾同样适用）。
+
+> **与 GPU 对比**：GPU 上非对齐形状通常只是性能下降（访存不合并）或可捕获错误；昇腾上分形 / 对齐不足会**直接硬件异常**。所以昇腾算子的尾块处理是正确性必需，而非性能优化可选项。
+
+#### 5.7.2 容量约束：UB/L1/L0 决定 Tiling 上限
+
+各级缓冲容量直接决定 tile 大小上限。官方建议**用 `GetCoreMemSize` 查询而非硬编码**：
+
+```cpp
+// 正确：运行时查询，跨代自适应
+auto ubSize = platform_ascendc.GetCoreMemSize(CoreMemType::UB);
+// 错误：硬编码（A2/A3 是 192KB，A5 是 256KB，写死会跨代出错）
+// uint32_t MAX_UB_SIZE = 256 * 1024;
+```
+
+**双缓冲下 tile 上限的推导**（以 Vector 算子为例）：
+
+```text
+UB 需容纳：输入 A × 缓冲级数 + 输入 B × 缓冲级数 + 输出 C
+设缓冲级数 = 2（double buffer），单 tile 元素数 = T，数据类型 FP16（2B）：
+  2×T×2 + 2×T×2 + T×2 ≤ UB 容量
+  10T ≤ UB 容量  →  T ≤ UB容量 / 10
+A2/A3（192KB）：T ≤ ~19660 元素；A5（256KB）：T ≤ ~26214 元素
+```
+
+**Little's Law 的 NPU 版**：要盖住 GM 访存延迟 L，需 `缓冲级数 × tile 字节 ≥ L × 带宽`。不够就加深缓冲（double→triple）或加大 tile——但 tile 又受 UB 容量上限约束，两者要联立求解。这正是第七章 Tiling 过程的核心矛盾。
+
+> **与 GPU 对比**：GPU 上 tile 大小受 Shared Memory（H100 228 KB/SM）与寄存器堆约束，且 occupancy 会随 tile 增大而下降（驻留 block 变少）。昇腾上 tile 受 UB/L1/L0 约束，但没有「occupancy」概念——一个核就是一个执行体，tile 增大不会减少「驻留核数」，只会增加单核流水深度。这是两种平台 Tiling 权衡的本质差异。
+
+#### 5.7.3 流水约束：指令队列深度与同步开销
+
+- **指令队列深度有限**：某队列待执行指令达到深度上限时，Scalar 发射被阻塞，拖累整体流水。调优手段：减少该队列指令数、重排流水把受影响的发射提前。各代队列深度参数见官方架构规格「指令队列深度」节（以平台查询为准）。
+- **同步开销**：`SetFlag/WaitFlag` 必须成对、参数完全一致，否则 timeout；`CrossCoreSetFlag/WaitFlag` 的 flagId 取值 0~10、同一 flagId 计数最多 15 次、不可连续设置同一 flagId。事件 ID 应通过 `AllocEventID`/`FetchEventID` 获取、用完及时 `ReleaseEventID` 释放，避免耗尽。这些是硬约束，违反即出错。
+- **Scalar 尽量轻**：Scalar 算力弱，核内 `if/else` 分支与变量运算要尽量精简，把控制流开销降到最低。
+
+**编排原则**：让 MTE2（搬入）、Cube/Vector（计算）、MTE3（搬出）三条流水尽量满负荷重叠，同步只插在真正的数据依赖处，避免过度同步造成流水空泡。
+
+> **与 GPU 对比**：GPU 的同步主要是 `__syncthreads()`（block 内）与 warp 级隐式同步，过度同步会损失 warp 并行；昇腾的同步是显式事件 / 跨核标志，过度同步会直接阻塞 Scalar 发射。两者都遵循「同步只插在必要依赖处」的原则，但昇腾的同步原语更底层、约束更严格（成对、参数一致、flagId 限制），出错后果也更严重（timeout 而非仅性能下降）。
+
+#### 5.7.4 精度约束：FixPipe 随路量化 vs 原生低精度
+
+三代低比特计算路径对比：
+
+| 路径 | A2/A3 | A5 |
+|---|---|---|
+| INT8 GEMM | Cube 原生 INT8 + FixPipe 随路反量化（S32→FP16） | 同样支持 |
+| FP8 / MXFP4 | **无原生支持**，需软件反量化到 FP16/INT8 再算 | Cube 原生，满速 |
+| 整型 INT4（W4A8） | 软件展开成 INT8 再算 | **仍无原生 INT4 算力行**，需软件补偿 |
+
+*表5.7.4-1 三代低比特计算路径（格式选型与 MSD 完整推导见第六章 6.7）*
+
+**A5 上整型 INT4 没有原生算力行**（Cube 原生 4-bit 只有浮点 MXFP4），而生态存量最大的是 GPTQ/AWQ 整型 INT4 权重，因此必须走软件补偿。从**硬件数据通路**角度看有两条路（量化原理与选型决策已在第六章 6.7.2/6.7.3 展开，此处只点出硬件差异）：
+
+- **路线一（Vector 代劳）**：Vector 核把 INT4 展开成 INT8 再进 Cube，补偿开销 ∝ 权重规模（K×N），且片上操作数体积 ×2，加重 UB/L0 压力。
+- **路线二（MSD 伪装）**：权重 nibble 全程保持 4-bit 不动直接进 INT8 lane，把补偿挪到激活小头（∝M×K），Cube 跑两趟 INT8 GEMM、在 L0C 累加器级合成——**带宽红利全程保留，但乘法总量 ×2**。
+
+硬件视角的关键结论：**A5 的大带宽让 Decode 类算子本就「算力闲着」，MSD 用两趟乘法换权重零膨胀是净赚；Prefill 类计算密集算子则两趟翻倍是致命伤**，应走路线一或直接 W8A8。这条「计算 vs 访存」的权衡正是 5.6.2 脊点分析的直接应用。
+
+> **与 GPU 对比：低比特生态差异**
+> GPU 上 INT4 权重量化（GPTQ/AWQ）通常也是「反量化到 FP16/INT8 再算」（如 Marlin kernel 在寄存器里反量化），因为 Hopper 砍掉了 INT4 Tensor Core；Blackwell 才以 NVFP4 回归原生 4-bit。昇腾 A5 原生的是**浮点 MXFP4** 而非整型 INT4，所以存量整型 INT4 模型同样要走软件补偿——两平台在「整型 INT4 无原生通路」这一点上处境相似，MSD 这类「数学等价补偿」是昇腾的特色解法。
+
+### 5.8 跨代计算过程演进与迁移实务
+
+#### 5.8.1 一个 Matmul 在 2201 与 3510 上的数据流对照
+
+以同一个 FP16 矩阵乘 `C[M×N] = A[M×K] × B[K×N]` 为例，对照两代搬运编排：
+
+**2201（A2/A3）**：
+
+```text
+GM(A,B) ─MTE2→ L1 ─MTE1→ L0A/L0B ─Cube→ L0C ─FixPipe→ GM(C)
+                                          （或 FixPipe→L1→GM）
+特点：可 GM 直搬 L0（部分场景）；L1 可直接搬回 GM
+```
+
+**3510（A5）**：
+
+```text
+GM(A,B) ─MTE2/ND-DMA→ L1 ─MTE1→ L0A/L0B ─Cube→ L0C ─FixPipe→ GM(C)
+                                              └─新增 L0C→UB 直通路→ Vector 后处理
+特点：GM 不能直搬 L0（必须经 L1）；L1 不能直搬 GM；
+      新增 UB→L1、L0C→UB；MXFP4 时 LoadData 走 MX 块 scale 搬运
+```
+
+**移植要点**：A2 上若用了「GM 直搬 L0」或「L1 直搬 GM」的写法，A5 上必须改写；若输出要接 Vector 后处理（bias/激活/量化），A5 优先走 L0C→UB 直通路而非 GM 中转。
+
+```mermaid
+flowchart LR
+    subgraph G2201["2201（A2/A3）：CV 经 GM 中转"]
+        direction LR
+        C1["Cube 核 L0C"] -->|"FixPipe"| GM1["GM"] -->|"MTE2"| V1["Vector 核 UB"]
+    end
+    subgraph G3510["3510（A5）：L0C→UB 直通路"]
+        direction LR
+        C2["Cube 核 L0C"] -->|"新增直通路"| V2["Vector 核 UB"]
+        C2 -.->|"FixPipe（仍可选）"| GM2["GM"]
+    end
+```
+
+*图5.8.1-1 两代 Cube→Vector 数据通路对照：A5 省掉一次 GM 往返，是 CV 融合算子提速的硬件基础*
+
+#### 5.8.2 一个 FlashAttention 在三代上的流水编排
+
+复用第二章 2.5 的 FlashAttention 知识（分块 + online softmax），对照三代 CV 交互：
+
+| 环节 | A2/A3（2201） | A5（3510） |
+|---|---|---|
+| QK^T（Cube） | L0C 结果 → FixPipe → GM | L0C → **UB 直通路** |
+| softmax（Vector） | 从 GM 读入 UB → 算 → 写回 GM | 直接从 UB 取 → Regbase 寄存器链算 → UB |
+| PV（Cube） | 从 GM 读 softmax 结果 → L1 → L0 | 从 UB → L1（新增通路）→ L0 |
+| 累加器更新 | L0C 跨块累加 | L0C 256 KB 更大 tile + MXFP8 内循环 |
+| 核间同步 | CrossCoreSetFlag（两 AIV 到齐） | Mutex + AIV 单独触发 AIC，更灵活 |
+
+*表5.8.2-1 FlashAttention 各环节在三代上的流水编排对照*
+
+**结论**：A2/A3 上 FlashAttention 的 CV 交互要经 GM 中转，搬运与同步开销大；A5 用直通路 + Regbase + 灵活同步把中间结果尽量留在片上，配合 MXFP8 降低内循环计算量，实现官方口径的单核 1.5~2× 提升。这也是为什么昇腾 FlashAttention 算子（ops-transformer 仓）要针对不同 soc_version 写多套 CV 流水分支。
+
+> **与 GPU 对比**：GPU FlashAttention（Tri Dao 版）在单 SM 内用寄存器 / Shared Memory 完成全流程，中间结果不出 SM，靠 warp 并行藏延迟。昇腾版必须在「分离的 AIC/AIV」之间编排跨核流水，A5 之前尤其依赖 GM 中转。可以把昇腾 FlashAttention 理解为「在两个核之间复刻 GPU 单 SM 的数据局部性」，难度更高，但 A5 的硬件增强正在缩小这一差距。
+
+#### 5.8.3 官方迁移指南与算子库实践
+
+**CANN「跨代迁移兼容性指南」核心策略**：
+
+1. 以 `__NPU_ARCH__` 为主线（2201→3510），用编译宏隔离 Device 侧特性、用 SocVersion 隔离 Host 侧 Tiling。
+2. 使用兼容的公开 API，避免 impl 细节、规格硬编码、BuiltIn API。
+3. 涉及特定领域扩展特性时，用 `<<<>>>` 直调或 Tiling 模板编程做多分支。
+4. 逐项核对 5.5.4 的通路增删、5.5.3 的能力删除项（INT4/4:2 稀疏/Subnormal）、5.5.5 的 UB bank 重构。
+
+**开源算子库的多平台实践**（gitcode.com/cann）：
+
+- **ops-nn / ops-math / ops-cv / ops-transformer**：开源算子按产品系列（A2/A3/950）提供多套 Tiling 与 kernel 分支。例如 ops-cv 库提供「算子多平台迁移指南」，指导从 A2 迁移到 950PR/DT；MegaMoe 等算子补充 A2/A3 Tiling 与 kernel。
+- **catlass（算子模板库）**：类似 NVIDIA CUTLASS 的昇腾矩阵算子模板库，封装分形搬运与 CV 流水。
+- **asc-devkit（Sample 仓）**：含 bank 冲突优化、ND-DMA、SIMT 等官方示例（如 `examples/01_simd_cpp_api/05_best_practices/04_memory_access/bank_conflict_nd2nz`）。
+
+**跨代移植 checklist（A2/A3 → A5）**：
+
+```text
+□ soc_version / __NPU_ARCH__ 分支是否补齐 3510
+□ 是否用了被删通路（GM→L0、L1→GM）→ 改走 L1 中转 / Fixpipe
+□ 是否硬编码 UB/L0C 容量 → 改 GetCoreMemSize（192→256、128→256）
+□ UB bank 优化是否按 3510 低位交织 / subbank 新结构重推
+□ 是否用了 INT4 直算 / 4:2 稀疏 / Subnormal → 改软件等价路径
+□ Vector 是否可改 Regbase / SIMT 以减 UB 往返
+□ CV 交互是否可改 L0C→UB 直通路 + Mutex
+□ 低精度是否可改原生 MXFP8/MXFP4（需重量化）或 MSD（存量 INT4）
+□ 同步原语参数 / flagId 是否符合 3510 约束
+```
+
+> **与 GPU 对比：迁移成本**
+> CUDA 算子跨代（A100→H100）多数靠重编译 + 库升级即可，少数新特性（TMA/FP8）需显式适配。昇腾 2201→3510 因通路增删与能力删除，**必须逐项显式适配**，迁移成本更高。这份 checklist 的价值正在于把官方分散在迁移指南、架构变更表、API 文档里的约束集中成可执行清单。
+
+### 5.9 本章小结
+
+回望全章，我们把「昇腾硬件」拆成了八级台阶，每一级都在回答同一个问题——**硅片的物理约束，如何变成算子代码里的具体决策**：
+
+1. **一颗 NPU 长什么样**（5.1）：达芬奇 AI Core = Cube/Vector/Scalar 三计算单元 + 多级 Buffer + MTE/FixPipe 搬运；分离模式（AIC/AIV）三代通用。与 GPU 的根本差异是「流水级并行藏延迟」而非「warp 线程级并行藏延迟」。
+2. **代码怎么认出硬件**（5.2）：A2/A3 = 2201，A5 = 3510；Device 侧 `__NPU_ARCH__`、Host 侧 SocVersion 做分支隔离，规格用 `GetCoreMemSize` 查询而非硬编码。
+3. **基准架构 A2**（5.3）：16×16×16 分形矩阵乘、UB 192KB 的 bank 世界、512B/64B/32B 对齐硬约束、FixPipe 随路量化与激活。
+4. **A3 是同架构放大**（5.4）：微架构号不变（仍 2201），变的是核数/内存/互联与超节点形态——移植主要改 Tiling 与通信，而非微架构代码。
+5. **A5 是微架构换代**（5.5）：Regbase + SIMD/SIMT、原生 FP8/HiF8/MXFP8/MXFP4、通路增删（删 GM→L0/L1→GM，增 UB→L1/L0C→UB/ND-DMA）、UB 256KB、128MB 可控 L2、Mutex 与 CV 融合。
+6. **三代横向对比**（5.6）：L0C/UB 扩容是最大单点升级；A5 大带宽拉低 FP16 脊点，低精度把脊点抬回——瓶颈随之迁移。
+7. **约束塑造算子**（5.7）：分形/对齐决定尾块处理，Buffer 容量决定 Tiling 上限，队列深度与同步决定流水编排，精度通路决定低比特路径。
+8. **跨代演进与迁移**（5.8）：同一 Matmul/FlashAttention 在两代上的数据流对照，落到可执行的移植 checklist。
+
+三条贯穿全章的元规律，值得带走：
+
+- **专用化换能效，显式化换控制**：达芬奇把矩阵/向量/标量拆成专用单元、把数据搬运交给程序员显式编排，换来高能效与可预期的带宽利用率，代价是更高的编程心智负担——这正是它与 GPU 的分野。
+- **基本算块稳定，外围持续演进**：16×16×16 的 Cube 基本块从 910B 到 950 没变，变的是核数、低精度格式、Buffer 容量、数据通路与编程模型。看懂「什么没变」比「什么变了」更能抓住架构主线。
+- **硬件约束最终都是一笔账**：对齐是分形账、Tiling 是容量账、流水是延迟账、低精度是带宽与算力的权衡账。第七章把这笔账算到底，本章给出账本背后的物理依据。
+
+| 术语 | 一句话解释 |
+|---|---|
+| 达芬奇 / DaVinci | 华为自研 NPU 架构，DSA 路线 |
+| AIC / AIV | 分离模式下的 Cube 核 / Vector 核 |
+| 耦合 / 分离模式 | Cube 与 Vector 共用 / 各自独立 Scalar 调度 |
+| `__NPU_ARCH__` | Device 侧架构宏：A2/A3=2201，A5=3510 |
+| 分形 / Fractal | 16×16 小块的硬件友好排布（ZZ/ZN/NZ） |
+| UB / L1 / L0C | Vector 工作区 / Cube 中转 / Cube 累加器 |
+| MTE / FixPipe | 异步搬运引擎 / 随路量化激活转换模块 |
+| Membase / Regbase | 操作数在 UB / 在寄存器（A5 升级） |
+| SIMD / SIMT | 单指令多数据 / 单指令多线程（A5 支持混合） |
+| MXFP4 / HiF8 | 块缩放浮点 4-bit / 华为自研动态阶码 8-bit |
+| ND-DMA | A5 新增多维 DMA 搬运指令 |
+| subbank | 3510 UB 内 8B 粒度子块，仅 gather/scatter 感知 |
+| 脊点 / Roofline | 算力峰值÷带宽峰值，划分计算/访存受限 |
+| 灵衢 / Unified Bus | 华为超节点互联总线（UB2.0） |
+
+*表5.9-1 本章术语速查*
+
+后续章节的接口：本章的 Buffer 容量与对齐约束，是第七章 Tiling「四约束账本」的物理依据；原生低精度格式与 MSD 补偿路径的量化原理，见第六章 6.7；FlashAttention 的数学骨架见第二章 2.5，其昇腾算子实现将在 AscendC 算子实战中落地。
+
+---
+
+**本章主要参考来源**（规格以官网 / 白皮书为准，机制以 CANN 文档为准）：
+
+- 昇腾官网硬件规格页：[Ascend 950PR/DT](https://www.hiascend.com/hardware/processor)、[Atlas 800I A2](https://www.hiascend.com/hardware/ai-server?tag=800A2)、[Atlas 800I A3](https://www.hiascend.com/hardware/ai-server?tag=800ia3)、[Atlas 900 A3 SuperPoD](https://www.hiascend.com/hardware/cluster?tag=900a3)、[Atlas 350 加速卡](https://www.hiascend.com/zh/hardware/accelerator-card)
+- 官方《昇腾 950 NPU 架构白皮书》：[PDF](https://public-download.obs.cn-east-2.myhuaweicloud.com/ascend/%E6%98%87%E8%85%BE950%20NPU%E6%9E%B6%E6%9E%84%E7%99%BD%E7%9A%AE%E4%B9%A6.pdf)
+- CANN 9.2.X Ascend C 编程指南：[基本架构](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/920/programug/Ascendcopdevg/docs/zh/guide/programming_guide/advanced_programming/hardware_implementation/basic_architecture.md)、[2201 到 3510 架构变更](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/920/programug/Ascendcopdevg/asc-devkit/docs/zh/guide/cross_gen_migration_guide/3510_arch_migration/2201_to_3510_arch_changes.md)、[跨代迁移概述](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/920beta2/programug/Ascendcopdevg/docs/zh/guide/cross_gen_migration_guide/overview.md)
+- CANN 架构规格与 API：[NPU 架构版本 220x](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/850alpha002/opdevg/Ascendcopdevg/atlas_ascendc_10_0011.html)、[Vector 逻辑架构与 UB 结构](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/920beta2/API/ascendcopapi/docs/zh/api/SIMD-API/basic_api/memory_vector_compute/Vector_logical_arch/Vector_logical_arch.md)、[L0C 内存结构](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/920/API/ascendcopapi/docs/zh/api/SIMD-API/c_api/cube_datamove/L0C_memory_structure_intro.md)、[避免 bank 冲突 2201](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/920beta2/programug/Ascendcopdevg/docs/zh/guide/operator_practice/simd_operator_optimization/memory_access/avoid_ub_bank_conflict/avoid_bank_conflict_npu_arch_2201.md)
+- CANN 开源算子库：[ops-nn](https://gitcode.com/cann/ops-nn)、[ops-math](https://gitcode.com/cann/ops-math)、[ops-cv](https://gitcode.com/cann/ops-cv)、[ops-transformer](https://gitcode.com/cann/ops-transformer)、[catlass](https://gitcode.com/cann/catlass)、[asc-devkit](https://gitcode.com/cann/asc-devkit)
+- CANN 官方技术文章：[GroupedMatmul W4A8 与 MSD 量化方案](https://www.hiascend.com/developer/techArticles/20250717-2)、[CANN 全面开放](https://www.hiascend.com/developer/techArticles/20250527-1)
+- GPU 对照：NVIDIA CUDA C++ Programming Guide 与 A100/H100 官方数据手册；OCP Microscaling Formats（MX）v1.0 规范。
+
 
 ## 第六章 数据类型与量化
 

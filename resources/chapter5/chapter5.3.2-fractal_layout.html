@@ -1,0 +1,30 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>分形数据排布转换链路 ND→NZ→ZZ/ZN</title>
+<style>
+  :root { --accent:#2563eb; --ink:#1a1a1a; --muted:#64748b; --line:#e2e5ea; --bg:#f4f5f7; }
+  * { box-sizing:border-box; }
+  body { font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; margin:0; background:var(--bg); color:var(--ink); line-height:1.6; }
+  .wrap { max-width:1100px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:14px; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; color:var(--muted); margin:6px 0 10px; }
+  .legend span { display:inline-flex; align-items:center; gap:6px; }
+  .sw { width:14px; height:14px; border-radius:4px; display:inline-block; }
+  svg { width:100%; height:auto; display:block; }
+  .note { font-size:12px; color:var(--muted); margin-top:8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>分形数据排布转换链路 ND→NZ→ZZ/ZN</h1>
+<div class="sub">逻辑行优先矩阵先切 16×16 块重排为 NZ，搬入 L0 时再转 Cube 所需的 ZZ/ZN。</div>
+<div class="legend"><span><span class="sw" style="background:#3d9be9"></span>存储单元</span><span><span class="sw" style="background:#17b890"></span>计算单元</span><span><span class="sw" style="background:#f6c445"></span>搬运单元</span><span><span class="sw" style="background:#a8d4f0"></span>Cache</span><span><svg width="26" height="10"><line x1="0" y1="5" x2="24" y2="5" stroke="#1a1a1a" stroke-width="1.6"/></svg>数据流向</span><span><svg width="26" height="10"><line x1="0" y1="5" x2="24" y2="5" stroke="#f08c3a" stroke-width="1.6" stroke-dasharray="5 4"/></svg>指令流向</span></div><div class="card"><svg viewBox="0 0 940 300" xmlns="http://www.w3.org/2000/svg"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#f08c3a"/></marker><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#64748b"/></marker></defs><rect x="30" y="90" width="170" height="90" rx="8" fill="#3d9be9"/><text x="115.0" y="123.0" fill="#fff" font-size="12" text-anchor="middle">GM：逻辑矩阵</text><text x="115.0" y="139.0" fill="#fff" font-size="12" text-anchor="middle">ND 行优先</text><text x="115.0" y="155.0" fill="#fff" font-size="12" text-anchor="middle">M×N 任意形状</text><rect x="280" y="90" width="170" height="90" rx="8" fill="#3d9be9"/><text x="365.0" y="123.0" fill="#fff" font-size="12" text-anchor="middle">L1 / L0C</text><text x="365.0" y="139.0" fill="#fff" font-size="12" text-anchor="middle">FRACTAL_NZ</text><text x="365.0" y="155.0" fill="#fff" font-size="12" text-anchor="middle">16×16 分形块连续</text><rect x="560" y="40" width="160" height="60" rx="8" fill="#3d9be9"/><text x="640.0" y="66.0" fill="#fff" font-size="12" text-anchor="middle">L0A · FRACTAL_ZZ</text><text x="640.0" y="82.0" fill="#fff" font-size="12" text-anchor="middle">左矩阵</text><rect x="560" y="180" width="160" height="60" rx="8" fill="#3d9be9"/><text x="640.0" y="206.0" fill="#fff" font-size="12" text-anchor="middle">L0B · FRACTAL_ZN</text><text x="640.0" y="222.0" fill="#fff" font-size="12" text-anchor="middle">右矩阵</text><rect x="790" y="110" width="120" height="80" rx="10" fill="#17b890"/><text x="850.0" y="145.83333333333334" fill="#fff" font-size="13" text-anchor="middle" font-weight="700">Cube</text><text x="850.0" y="162.83333333333334" fill="#fff" font-size="13" text-anchor="middle" font-weight="700">16×16×16</text><line x1="200" y1="135" x2="276" y2="135" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/><text x="238.0" y="120" fill="#64748b" font-size="11" text-anchor="middle">切 16×16 块 + 重排</text><line x1="450" y1="110" x2="556" y2="70" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/><text x="503.0" y="80" fill="#64748b" font-size="11" text-anchor="middle">MTE1 NZ→ZZ</text><line x1="450" y1="160" x2="556" y2="210" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/><text x="503.0" y="200" fill="#64748b" font-size="11" text-anchor="middle">MTE1 NZ→ZN</text><line x1="720" y1="70" x2="786" y2="130" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/><line x1="720" y1="210" x2="786" y2="170" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/><path d="M 115 180 L 115 250 L 365 250 L 365 184" fill="none" stroke="#f08c3a" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#o)"/><text x="240" y="242" fill="#f08c3a" font-size="11" text-anchor="middle">M/N/K 非 16 倍数 → padding 补尾块</text></svg></div>
+<div class="note">16×16 分形块是搬运与计算的基本单位；分形不足或地址不对齐会直接导致硬件异常，尾块处理是正确性必需。</div>
+</div>
+</body>
+</html>

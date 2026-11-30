@@ -174,7 +174,7 @@ CopyOut 阶段需要等哪一步完成？
 
 - [昇腾社区 · Ascend C 向量编程范式](https://www.hiascend.com/doc_center/source/en/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_00032.html)
 
-## 昇腾各版本硬件架构
+## 昇腾各版本NPU硬件架构
 
 - 路由：architecture
 - 原稿章节：第五章 昇腾各版本NPU硬件架构

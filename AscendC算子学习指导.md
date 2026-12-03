@@ -6531,6 +6531,7 @@ flowchart TB
 - 本书交叉引用：第二章 2.5/2.6/2.8（FlashAttention、KV Cache、GQA），第三章 3.3/3.4/3.9（Triton 对照），第六章 6.4/6.5/6.7（量化粒度、MX 格式、硬件选型）
 
 ## 第八章 CANNBot与CANNBotDSL
+## 第九章 AscendC开发调测常用工具
 
 
 

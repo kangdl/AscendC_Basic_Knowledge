@@ -6533,8 +6533,851 @@ flowchart TB
 ## 第八章 CANNBot与CANNBotDSL
 ## 第九章 AscendC开发调测常用工具
 
+> **学习目标**
+> - 根据 AddCustom 的 JSON 原型，用 msOpGen 生成算子工程，完成编译和部署。
+> - 用 msopst 执行测试，用 NumPy 或 msaccucmp 检查输出精度。
+> - 用 msOpProf 采集上板或仿真数据，区分仿真器运行时间与算子耗时。
 
+本章以 AddCustom 加法算子为例。9.1 从算子原型出发，验证输出是否符合预期。9.2 通过 aclnn 调用已部署的算子，采集并解读每个核的执行数据。示例中的 CANN 安装路径、芯片型号和测试目录需按实际环境调整。
 
+### 9.1 msOpGen：算子工程生成、编译部署与功能验证
+
+#### 9.1.1 工具简介
+
+完成算子分析和原型定义后，可使用MindStudio Ops Generator（算子工程工具，msOpGen）生成自定义算子工程，并进行编译部署。工具具有如下功能：
+
+- 基于算子原型定义输出算子工程。
+- 基于性能仿真环境生成的dump数据文件输出算子仿真流水图文件
+
+使用流程：
+![msOpGen 使用流程](resources/chapter9/msopgen-workflow.png)
+
+*图9.1-1 msOpGen 使用流程（算子工程创建 → Kernel/Host 实现 → 编译部署 → ST 测试）*
+
+#### 9.1.2 工具功能与命令格式
+
+|功能|链接|
+|---|---|
+|算子工程创建|[创建算子工程](https://gitcode.com/Ascend/msopgen/blob/master/docs/zh/user_guide/msopgen_user_guide.md#%E5%88%9B%E5%BB%BA%E7%AE%97%E5%AD%90%E5%B7%A5%E7%A8%8B)|
+|算子实现（Host侧&Kernel侧）|[算子开发](https://gitcode.com/Ascend/msopgen/blob/master/docs/zh/user_guide/msopgen_user_guide.md#%E7%AE%97%E5%AD%90%E5%BC%80%E5%8F%91)|
+|算子工程编译部署|[算子编译部署](https://gitcode.com/Ascend/msopgen/blob/master/docs/zh/user_guide/msopgen_user_guide.md#%E7%AE%97%E5%AD%90%E7%BC%96%E8%AF%91%E9%83%A8%E7%BD%B2)|
+|解析算子仿真流水图文件|[算子仿真流水图](https://gitcode.com/Ascend/msopgen/blob/master/docs/zh/user_guide/msopgen_user_guide.md#%E6%9F%A5%E7%9C%8B%E7%AE%97%E5%AD%90%E4%BB%BF%E7%9C%9F%E6%B5%81%E6%B0%B4%E5%9B%BE)|
+**命令格式**
+
+执行如下命令，参数说明请参见[**表 2** 创建算子工程参数说明](https://gitcode.com/Ascend/msopgen/blob/master/docs/zh/user_guide/msopgen_user_guide.md#zh-cn_topic_0000001740005677_table20825174505717)。用户按照输入的配置参数生成算子模板后，建议在运行前确认算子工程代码的安全性。
+
+```sh
+msopgen gen -i {*.json} -f {framework type} -c {Compute Resource} -lan cpp -out {Output Path}
+```
+
+#### 9.1.3 算子工程创建
+
+##### 9.1.3.1 准备算子原型定义（JSON）
+
+以下是加法算子 AddCustom 的原型定义。
+
+```json
+[
+    {
+        "op": "AddCustom",
+        "input_desc": [
+            {
+                "name": "x",
+                "param_type": "required",
+                "format": [
+                    "ND",
+                    "ND",
+                    "ND"
+                ],
+                "type": [
+                    "fp16",
+                    "float",
+                    "int32"
+                ]
+            },
+            {
+                "name": "y",
+                "param_type": "required",
+                "format": [
+                    "ND",
+                    "ND",
+                    "ND"
+                ],
+                "type": [
+                    "fp16",
+                    "float",
+                    "int32"
+                ]
+            }
+        ],
+        "output_desc": [
+            {
+                "name": "z",
+                "param_type": "required",
+                "format": [
+                    "ND",
+                    "ND",
+                    "ND"
+                ],
+                "type": [
+                    "fp16",
+                    "float",
+                    "int32"
+                ]
+            }
+        ]
+    }
+]
+
+```
+
+**JSON 文件配置参数说明**
+
+| 配置字段          |     | 类型                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | 含义                | 是否必选 |
+| ------------- | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ---- |
+| op            | -   | 字符串                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | 算子的Operator Type。 | 是    |
+| input_desc    | -   | 列表                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | 输入参数描述。           | 否    |
+| name          | 字符串 | 算子输入参数的名称。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |                   |      |
+| param_type    | 字符串 | 参数类型：<br><br>- required（必选）<br>- optional（可选）<br>- dynamic（动态输入）<br><br>未配置默认为required（必选）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |                   |      |
+| format        | 列表  | 针对类型为Tensor的参数，配置为Tensor支持的数据排布格式。<br><br>包含如下取值：<br><br>ND、NHWC、NCHW、HWCN、NC1HWC0、FRACTAL_Z等。<br><br>说明：<br><br>format与type需一一对应。若仅填充其中一项的唯一值，msOpGen工具将会以未填充项的唯一输入值为准自动补充至已填充项的长度。例如用户配置为format:["ND"] /type:["fp16","float","int32"]，msOpGen工具将会以format的唯一输入值（"ND"）为准自动补充至type参数的长度，自动补充后的配置为format:["ND","ND","ND"]/type:["fp16","float","int32"]。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |                   |      |
+| type          | 列表  | 算子参数的类型。<br><br>- Ascend C或TBE算子取值范围：float、half、float16 (fp16)、float32 (fp32)、int8、int16、int32、int64、uint8、uint16、uint32、uint64、qint8、qint16、qint32、quint8、quint16、quint32、bool、double、string、resource、complex64、complex128、bf16、numbertype、realnumbertype、quantizedtype、all、BasicType、IndexNumberType、bfloat16。<br>- MindSpore数据类型取值范围：None_None、BOOL_None、BOOL_Default、BOOL_5HD、BOOL_FracZ、BOOL_FracNZ、BOOL_C1HWNCoC0、BOOL_NCHW、BOOL_NHWC、BOOL_NDHWC、I8_None、I8_Default、I8_5HD、I8_FracZ、I8_FracNZ、I8_C1HWNCoC0、I8_NCHW、I8_NHWC、I8_HWCN、I8_NDHWC、U8_None、U8_Default、U8_5HD、U8_FracZ、U8_FracNZ、U8_C1HWNCoC0、U8_NCHW、U8_NHWC、U8_HWCN、U8_NDHWC、I16_None、I16_Default、I16_5HD、I16_FracZ、I16_FracNZ、I16_C1HWNCoC0、I16_NCHW、I16_NHWC、I16_HWCN、I16_NDHWC、U16_None、U16_Default、U16_5HD、U16_FracZ、U16_FracNZ、U16_C1HWNCoC0、U16_NCHW、U16_NHWC、U16_HWCN、U16_NDHWC、I32_None、I32_Default、I32_5HD、I32_FracZ、I32_FracNZ、I32_C1HWNCoC0、I32_NCHW、I32_NHWC、I32_HWCN、I32_NDHWC、U32_None、U32_Default、U32_5HD、U32_FracZ、U32_FracNZ、U32_C1HWNCoC0、U32_NCHW、U32_NHWC、U32_HWCN、U32_NDHWC、I64_None、I64_Default、I64_5HD、I64_FracZ、I64_FracNZ、I64_C1HWNCoC0、I64_NCHW、I64_NHWC、I64_HWCN、I64_NDHWC、U64_None、U64_Default、U64_5HD、U64_FracZ、U64_FracNZ、U64_C1HWNCoC0、U64_NCHW、U64_NHWC、U64_HWCN、U64_NDHWC、F16_None、F16_Default、F16_5HD、F16_FracZ、F16_FracNZ、F16_C1HWNCoC0、F16_NCHW、F16_NHWC、F16_HWCN、F16_NDHWC、F16_FracZNLSTM、F32_None、F32_Default、F32_5HD、F32_FracZ、F32_FracNZ、F32_C1HWNCoC0、F32_NCHW、F32_NHWC、F32_HWCN、F32_NDHWC、F32_FracZNLSTM、F64_None、F64_Default、F64_5HD、F64_FracZ、F64_FracNZ、F64_C1HWNCoC0、F64_NCHW、F64_NHWC、F64_HWCN、F64_NDHWC。<br><br>说明：<br><br>- 不同计算操作支持的数据类型不同，详细请参见《[Ascend C算子开发接口](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/api_list.md)》。<br>- format与type需一一对应。若仅填充其中一项的唯一值，msOpGen工具将会以未填充项的唯一输入值为准自动补充至已填充项的长度。例如用户配置为format:["ND"] /type:["fp16","float","int32"]，msOpGen工具将会以format的唯一输入值（"ND"）为准自动补充至type参数的长度，自动补充后的配置为format:["ND","ND","ND"]/type:["fp16","float","int32"]。 |                   |      |
+| output_desc   | -   | 列表                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | 输出参数描述。           | 是    |
+| name          | 字符串 | 算子输出参数的名称。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |                   |      |
+| param_type    | 字符串 | 参数类型：<br><br>- required<br>- optional<br>- dynamic<br><br>未配置默认为required。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |                   |      |
+| format        | 列表  | 针对类型为Tensor的参数，配置为Tensor支持的数据排布格式。<br><br>包含如下取值：<br><br>ND、NHWC、NCHW、HWCN、NC1HWC0、FRACTAL_Z等。<br><br>说明：<br><br>format与type需一一对应。若仅填充其中一项的唯一值，msOpGen工具将会以未填充项的唯一输入值为准自动补充至已填充项的长度。例如用户配置为format:["ND"] /type:["fp16","float","int32"]，msOpGen工具将会以format的唯一输入值（"ND"）为准自动补充至type参数的长度，自动补充后的配置为format:["ND","ND","ND"]/type:["fp16","float","int32"]。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |                   |      |
+| type          | 列表  | 算子参数的类型。<br><br>- Ascend C或TBE算子取值范围：float、half、float16 (fp16)、float32 (fp32)、int8、int16、int32、int64、uint8、uint16、uint32、uint64、qint8、qint16、qint32、quint8、quint16、quint32、bool、double、string、resource、complex64、complex128、bf16、numbertype、realnumbertype、quantizedtype、all、BasicType、IndexNumberType、bfloat16。<br>- MindSpore数据类型取值范围：None_None、BOOL_None、BOOL_Default、BOOL_5HD、BOOL_FracZ、BOOL_FracNZ、BOOL_C1HWNCoC0、BOOL_NCHW、BOOL_NHWC、BOOL_NDHWC、I8_None、I8_Default、I8_5HD、I8_FracZ、I8_FracNZ、I8_C1HWNCoC0、I8_NCHW、I8_NHWC、I8_HWCN、I8_NDHWC、U8_None、U8_Default、U8_5HD、U8_FracZ、U8_FracNZ、U8_C1HWNCoC0、U8_NCHW、U8_NHWC、U8_HWCN、U8_NDHWC、I16_None、I16_Default、I16_5HD、I16_FracZ、I16_FracNZ、I16_C1HWNCoC0、I16_NCHW、I16_NHWC、I16_HWCN、I16_NDHWC、U16_None、U16_Default、U16_5HD、U16_FracZ、U16_FracNZ、U16_C1HWNCoC0、U16_NCHW、U16_NHWC、U16_HWCN、U16_NDHWC、I32_None、I32_Default、I32_5HD、I32_FracZ、I32_FracNZ、I32_C1HWNCoC0、I32_NCHW、I32_NHWC、I32_HWCN、I32_NDHWC、U32_None、U32_Default、U32_5HD、U32_FracZ、U32_FracNZ、U32_C1HWNCoC0、U32_NCHW、U32_NHWC、U32_HWCN、U32_NDHWC、I64_None、I64_Default、I64_5HD、I64_FracZ、I64_FracNZ、I64_C1HWNCoC0、I64_NCHW、I64_NHWC、I64_HWCN、I64_NDHWC、U64_None、U64_Default、U64_5HD、U64_FracZ、U64_FracNZ、U64_C1HWNCoC0、U64_NCHW、U64_NHWC、U64_HWCN、U64_NDHWC、F16_None、F16_Default、F16_5HD、F16_FracZ、F16_FracNZ、F16_C1HWNCoC0、F16_NCHW、F16_NHWC、F16_HWCN、F16_NDHWC、F16_FracZNLSTM、F32_None、F32_Default、F32_5HD、F32_FracZ、F32_FracNZ、F32_C1HWNCoC0、F32_NCHW、F32_NHWC、F32_HWCN、F32_NDHWC、F32_FracZNLSTM、F64_None、F64_Default、F64_5HD、F64_FracZ、F64_FracNZ、F64_C1HWNCoC0、F64_NCHW、F64_NHWC、F64_HWCN、F64_NDHWC。<br><br>说明：<br><br>- 不同计算操作支持的数据类型不同，详细请参见《[Ascend C算子开发接口](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/api_list.md)》。<br>- format与type需一一对应。若仅填充其中一项的唯一值，msOpGen工具将会以未填充项的唯一输入值为准自动补充至已填充项的长度。例如用户配置为format:["ND"] /type:["fp16","float","int32"]，msOpGen工具将会以format的唯一输入值（"ND"）为准自动补充至type参数的长度，自动补充后的配置为format:["ND","ND","ND"]/type:["fp16","float","int32"]。 |                   |      |
+| attr          | -   | 列表                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | 属性描述。             | 否    |
+| name          | 字符串 | 算子属性参数的名称。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |                   |      |
+| param_type    | 字符串 | 参数类型：<br><br>- required<br>- optional<br><br>未配置默认为required。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |                   |      |
+| type          | 字符串 | 算子参数的类型。<br><br>包含如下取值：<br><br>int、bool、float、string、list_int、list_float、list_bool、list_list_int，其他请自行参考《[Ascend C算子开发接口](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/api_list.md)》中的“ Host API > 原型注册与管理 > OpAttrDef > OpAttrDef”章节进行修改。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |                   |      |
+| default_value | -   | 默认值。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |                   |      |
+
+##### 9.1.3.2 命令执行
+
+示例算子原型定义文件为`msopgen_demo.json`，环境计算资源本文使用的ai_core-Ascend910_9362（以实际使用为准，ai_core-{soc version}，soc version可以通过`python3 -c "import acl;print(acl.get_soc_name())"`获取），算子编写语言C++，输出目录AddCustom：
+`msopgen gen -i msopgen_demo.json -c ai_core-Ascend910_9362 -lan cpp -out AddCustom`
+
+**表 2** [创建算子工程参数说明](https://gitcode.com/Ascend/msopgen/blob/master/docs/zh/user_guide/msopgen_user_guide.md#%E5%8F%82%E6%95%B0%E8%AF%B4%E6%98%8E)
+
+| 参数名称              | 参数描述                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 是否必选 |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| gen               | 用于生成算子开发交付件。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | 是    |
+| -i，--input        | 算子原型定义文件（**.json**）路径，可配置为绝对路径或者相对路径。工具执行用户需要有此路径的可读权限。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 是    |
+| -f，--framework    | 框架类型。<br><br>- 默认为TensorFlow框架，默认值：tf或者tensorflow<br>- Caffe框架，参数值：caffe<br>    <br>    说明：<br>    <br>    自定义Ascend C算子不支持Caffe框架。<br>    <br>- PyTorch框架，参数值：pytorch<br>- MindSpore框架，参数值：ms或mindspore<br>- ONNX框架，参数值：onnx<br>- aclnn框架，参数值：aclnn<br><br>说明：<br><br>- 所有参数值大小写不敏感。<br>- TBE&TIK不支持单算子API调用，默认生成TensorFlow框架。<br>- Ascend C算子工程支持TensorFlow框架、PyTorch框架和单算子API调用，默认生成TensorFlow框架。<br>- 当用户使用-f aclnn时，生成Ascend C算子工程。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | 否    |
+| -lan，--language   | 算子编码语言。<br><br>- cpp：基于Ascend C编程框架，使用C/C++编程语言进行开发。<br>- py：基于DSL和TIK算子编程框架，使用Python编程语言进行开发。<br><br>默认值：py。<br><br>说明：<br><br>**cpp**仅适用于Ascend C算子开发场景。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 否    |
+| -c，--compute_unit | - 算子使用的计算资源。<br>    <br>    配置格式为：ai_core-_{soc version}_，ai_core与_{soc version}_之间用中划线“-”连接。<br>    <br>    请根据实际AI处理器版本进行选择。<br>    <br><br>说明：<br><br>AI处理器的型号_<soc_version>_请通过如下方式获取：<br><br>- 非Atlas A3系列产品：在安装昇腾AI处理器的服务器执行**npu-smi info**命令进行查询，获取**Chip Name**信息。实际配置值为AscendChip Name，例如**Chip Name**取值为_xxxyy_，实际配置值为Ascend_xxxyy_。当Ascendxxxyy为代码样例的路径时，需要配置ascend_xxxyy_。<br>- Atlas A3系列产品：在安装昇腾AI处理器的服务器执行**npu-smi info -t board -i** _id_ **-c** _chip_id_命令进行查询，获取**Chip Name**和**NPU Name**信息，实际配置值为Chip Name_NPU Name。例如**Chip Name**取值为Ascend_xxx_，**NPU Name**取值为1234，实际配置值为Ascend_xxx____1234。当Ascend_xxx____1234为代码样例的路径时，需要配置ascend_xxx____1234。<br>    <br>    其中：<br>    <br>    - id：设备id，通过**npu-smi info -l**命令查出的NPU ID即为设备id。<br>    - chip_id：芯片id，通过**npu-smi info -m**命令查出的Chip ID即为芯片id。<br><br>基于同系列的AI处理器型号创建的算子工程，其基础功能（基于该工程进行算子开发、编译和部署）通用。<br><br>- 针对AI CPU算子，请配置为：aicpu。<br>    <br>    说明：<br>    <br>    在Atlas A3系列产品场景下，请勿在编译时使用以下编译选项，否则会导致机器异常。<br>    <br>    - -march=armv8-a+lse<br>    - -march=armv8.1-a<br>    - -march=armv8.2-a<br>    - -march=armv8.3-a | 是    |
+| -out，--output     | 生成文件所在路径，可配置为绝对路径或者相对路径，并且工具执行用户具有可读写权限。<br><br>若不配置，则默认生成在执行命令的当前路径。<br><br>说明：<br><br>若用户指定的输出目录中存在与模板工程重名的文件，输出目录中的文件将会被模板工程的文件覆盖。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 否    |
+| -m，--mode         | 生成交付件模式。<br><br>- 0：创建新的算子工程，若指定的路径下已存在算子工程，则会报错退出。<br>- 1：在已有的算子工程中追加算子。<br><br>默认值：0。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 否    |
+| -op，--operator    | 配置算子的类型，如：Conv2DTik。<br><br>若不配置此参数，当算子原型定义文件中存在多个算子时，工具会提示用户选择算子。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | 否    |
+| -h，--help         | 输出帮助信息。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 否    |
+
+**补充说明**
+
+msOpGen工具其他参数说明可参考[**表 3** 参数说明](https://gitcode.com/Ascend/msopgen/blob/master/docs/zh/user_guide/msopgen_user_guide.md#table122041115099)。
+
+**表 3** 参数说明
+
+| 参数名称         | 参数描述                 | 说明                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| compile      | 编译TBE&AI CPU算子工程时使用。 | 具体请参见[算子交付件独立编译](https://link.gitcode.com/?target=https%3A%2F%2Fwww.hiascend.com%2Fdocument%2Fdetail%2Fzh%2Fmindstudio%2F830%2FODtools%2FOperatordevelopmenttools%2Fatlasopdev_10_0090.html%23ZH-CN_TOPIC_0000002505040674&from=https%3A%2F%2Fgitcode.com%2FAscend%2Fmsopgen%2Fblob%2Fmaster%2Fdocs%2Fzh%2Fuser_guide%2Fmsopgen_user_guide.md&lang=zh&theme=white)。 |
+| -V，--version | 查询msOpGen工具的版本信息。    | 参数用法：`msopgen -V`。                                                                                                                                                                                                                                                                                                                                                  |
+| -h，--help    | 输出帮助信息。              | 参数用法：`msopgen -h`。                                                                                                                                                                                                                                                                                                                                                  |
+
+**输出工程**
+```
+AddCustom
+├── build.sh                 // 编译入口脚本
+├── CMakeLists.txt           // 算子工程的CMakeLists.txt
+├── CMakePresets.json        // 编译配置项
+├── framework                // 算子插件实现文件目录，单算子模型文件的生成不依赖算子适配插件，无需关注
+│   ├── CMakeLists.txt
+│   └── tf_plugin
+│       ├── CMakeLists.txt
+│       └── tensorflow_add_custom_plugin.cc
+├── op_host                  // Host侧实现文件
+│   ├── add_custom.cpp           // 【用户扩展点】算子原型注册、shape推导、信息库、tiling实现等内容文件
+│   └── CMakeLists.txt
+└── op_kernel                // Kernel侧实现文件
+    ├── add_custom.cpp           // 【用户扩展点】算子代码实现文件
+    ├── add_custom_tiling.h      // 【用户扩展点】算子tiling定义文件
+    └── CMakeLists.txt
+```
+实际开发流程中，用户需在上述三个【用户扩展点】文件中自行实现具体算法逻辑。
+
+**追加算子**
+在算子工程中追加算子。若需要在已存在的算子工程目录下追加其他自定义算子，命令行需配置“-m 1”参数。
+```sh
+msopgen gen -i json_path/*.json -f tf -c ai_core-{Soc Version} -out./output_data -m 1
+```
+-i：指定算子原型定义文件add_custom.json所在路径。
+-c：参数中{Soc Version}为AI处理器的型号。
+在算子工程目录下追加 **.json**中的算子。MindSpore算子工程不能够添加非MindSpore框架的算子。
+
+#### 9.1.4 算子编译
+
+完成算子Kernel、Host侧的开发后，需要对算子工程进行编译，生成自定义算子安装包*.run
+![算子工程编译产物](resources/chapter9/msopgen-build.png)
+
+*图9.1-2 算子工程编译链路与产物*
+修改工程目录下的**CMakePresets.json**中cacheVariables的配置项，完成工程编译相关配置。（当前无修改）
+
+```
+# CMakePresets.json
+{
+    "version": 1,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 19,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "default",
+            "displayName": "Default Config",
+            "description": "Default build using Unix Makefiles generator",
+            "generator": "Unix Makefiles",
+            "binaryDir": "${sourceDir}/build_out",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": {
+                    "type": "STRING",
+                    "value": "Release"
+                },
+                "ENABLE_SOURCE_PACKAGE": {
+                    "type": "BOOL",
+                    "value": "True"
+                },
+                "ENABLE_BINARY_PACKAGE": {
+                    "type": "BOOL",
+                    "value": "True"
+                },
+                "ASCEND_COMPUTE_UNIT": {
+                    "type": "STRING",
+                    "value": "ascendxxx"
+                },
+                "ENABLE_TEST": {
+                    "type": "BOOL",
+                    "value": "True"
+                },
+                "vendor_name": {
+                    "type": "STRING",
+                    "value": "customize"
+                },
+                "ASCEND_PYTHON_EXECUTABLE": {
+                    "type": "STRING",
+                    "value": "python3"
+                },
+                "CMAKE_INSTALL_PREFIX": {
+                    "type": "PATH",
+                    "value": "${sourceDir}/build_out"
+                },
+                "ENABLE_CROSS_COMPILE": {      /*使能交叉编译，请根据实际环境进行配置*/
+                    "type": "BOOL",
+                    "value": "False"
+                },
+                "CMAKE_CROSS_PLATFORM_COMPILER": {     /*请替换为交叉编译工具安装后的实际路径*/
+                    "type": "PATH",
+                    "value": "/usr/bin/aarch64-linux-gnu-g++"
+                },
+                "ASCEND_PACK_SHARED_LIBRARY": {
+                    "type": "BOOL",
+                    "value": "False"
+                }
+            }
+        }
+    ]
+}
+
+```
+**表 5** 需要开发者配置的常用参数列表
+
+|参数名称|参数描述|默认值|
+|---|---|---|
+|CMAKE_BUILD_TYPE|编译模式选项，可配置为：<br><br>- “Release”，Release版本，不包含调试信息，编译最终发布的版本。<br>- “Debug”，“Debug”版本，包含调试信息，便于开发者开发和调试。|"Release"|
+|ENABLE_SOURCE_PACKAGE|是否开启源码编译。|"True"|
+|ENABLE_BINARY_PACKAGE|是否开启二进制编译。|"True"|
+|vendor_name|标识自定义算子所属厂商的名称。建议开发者自行指定所属厂商名称，避免和其他厂商提供的算子包冲突。|“customize”|
+**支持自定义编译选项**
+通过修改算子工程op_kernel目录下的CMakeLists.txt文件，使用add_ops_compile_options来增加编译选项。
+`add_ops_compile_options(OpType COMPUTE_UNIT soc_version1 soc_version2 ... OPTIONS option1 option2 ...)`
+**表 6** 具体参数介绍
+
+| 参数名称         | 可选/必选 | 参数描述                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 算子类型         | 必选    | 第一个参数应传入算子类型，如果需要对算子工程中的所有算子生效，需要配置为ALL。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| COMPUTE_UNIT | 可选    | 标识编译选项在哪些AI处理器型号上生效，多个型号之间通过空格间隔。不配置时表示对所有AI处理器型号生效。<br><br>说明：<br><br>COMPUTE_UNIT具体配置如下：<br><br>- 非Atlas A3系列产品：在安装昇腾AI处理器的服务器执行**npu-smi info**命令进行查询，获取**Chip Name**信息。实际配置值为AscendChip Name，例如**Chip Name**取值为_xxxyy_，实际配置值为Ascend_xxxyy_。当Ascendxxxyy为代码样例的路径时，需要配置为ascend_xxxyy_。<br>- Atlas A3系列产品：在安装昇腾AI处理器的服务器执行**npu-smi info -t board -i** _id_ **-c** _chip_id_命令进行查询，获取**Chip Name**和**NPU Name**信息，实际配置值为Chip Name_NPU Name。例如**Chip Name**取值为Ascend_xxx_，**NPU Name**取值为1234，实际配置值为Ascend_xxx____1234。当Ascend_xxx____1234为代码样例的路径时，需要配置为ascend_xxx____1234。<br>    <br>    其中：<br>    <br>    - id：设备id，通过**npu-smi info -l**命令查出的NPU ID即为设备id。<br>    - chip_id：芯片id，通过**npu-smi info -m**命令查出的Chip ID即为芯片id。 |
+| OPTIONS      | 必选    | 自定义的编译选项。多个编译选项之间通过空格间隔。<br><br>说明：<br><br>- 增加-sanitizer等调试用编译选项，使能msSanitizer工具的《MindStudio Sanitizer工具用户指南》中的“使用前准备>msOpGen算子工程编译场景”。<br>    <br>    add_ops_compile_options(ALL OPTIONS -sanitizer)<br>    <br>- 增加-g等调试用编译选项，使能msProf工具的msprof op simulator场景下的代码调用栈和热点图功能。<br>    <br>    add_ops_compile_options(ALL COMPUTE_UNIT Ascend_xxxyy_ OPTIONS -g)<br>    <br>- 增加-g -O0等调试用编译选项，使能msDebug工具。<br>    <br>    add_ops_compile_options(ALL OPTIONS -g -O0)                                                                                                                                                                                                                                                        |
+
+在算子工程目录下执行如下命令(生成工程时的构建脚本)，进行算子工程编译。
+```
+./build.sh
+```
+编译成功：
+```
+INFO target name: cust_op_proto / cust_optiling / cust_opapi / ascendc_kernels
+... packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910/add_custom/AddCustom_ab1b6750....o
+Self-extractable archive "custom_opp_ubuntu_aarch64.run" successfully created.
+CPack: - package: .../build_out/custom_opp_ubuntu_aarch64.run generated.
+
+```
+编译成功后，会在当前目录下创建build_out目录，并在build_out目录下生成自定义算子安装包**custom_opp_**<target_os>_<target_architecture>**.run**。
+
+#### 9.1.5 算子部署
+
+执行如下命令部署算子：
+`bash ./build_out/custom_opp_openEuler_aarch64.run`
+
+> **补充**：部署算子是指将算子注册到 CANN 框架中，本质上是将算子的二进制文件拷贝至系统公共目录，使其他程序能够通过标准接口（如 CANN API）或 PyTorch 等上层框架自动发现并调用该算子。`*.run` 的部署包格式可以理解为一种自解压的压缩包。
+
+部署成功：
+```
+[ops_custom] [INFO] create /home/developer/Ascend/cann-9.0.0/opp/vendors/customize.
+[ops_custom] [INFO] upgrade op proto  → copy new ops op_proto files ......
+[ops_custom] [INFO] upgrade op impl    → copy new ops op_impl files ......
+[ops_custom] [INFO] upgrade op api     → copy new ops op_api files ......
+[ops_custom] [INFO] using requirements: when custom module install finished or before you run the
+            custom module, execute the command [ export LD_LIBRARY_PATH=/home/developer/Ascend/cann-9.0.0/
+            opp/vendors/customize/op_api/lib/:${LD_LIBRARY_PATH} ] to set the environment path
+SUCCESS
+
+```
+根据提示追加动态库路径：
+```bash
+export LD_LIBRARY_PATH=${ASCEND_OPP_PATH}/vendors/customize/op_api/lib:$LD_LIBRARY_PATH
+## 永久生效：echo 'export LD_LIBRARY_PATH=${ASCEND_OPP_PATH}/vendors/customize/op_api/lib:$LD_LIBRARY_PATH' >> ~/.bashrc
+```
+
+#### 9.1.6 功能验证
+
+##### 9.1.6.1 执行算子（msopst）
+
+NPU：
+```bash
+# 环境变量
+source /home/developer/Ascend/cann-9.0.0/bin/setenv.bash
+
+# 1. 由算子原型生成测试用例 json
+msopst create -i AddCustom/op_host/add_custom.cpp -out .
+
+# 2. 准备 kernel 源文件（tiling 头文件被 include，需一并拷贝）
+mkdir -p sim_src
+cp AddCustom/op_kernel/add_custom.cpp sim_src/add_custom_sim.cpp
+cp AddCustom/op_kernel/add_custom_tiling.h sim_src/
+
+# 3. 生成测试工程（run.sh 在此步生成）
+msopst ascendc_test -i AddCustom_case_*.json -kernel sim_src/add_custom_sim.cpp -out simtest
+
+# 4. 进入生成目录执行
+cd simtest/*/AddCustom
+
+# 4a. CPU 仿真
+ASCEND_HOME_DIR=/home/developer/Ascend/cann-9.0.0 bash run.sh add_custom ascend910 AiCore cpu
+
+# 4b. 上板执行（需驱动/固件就绪、设备可用）
+ASCEND_HOME_DIR=/home/developer/Ascend/cann-9.0.0 bash run.sh add_custom ascend910 AiCore npu
+```
+注意：
+此处有几点代码人工修改：
+1. `sim_src/add_custom_sim.cpp`（三处改动）：
+- 新增`#ifndef __CCE_KT_TEST__` 启动段（msopst 生成 main.cpp 的必要条件）；
+```cpp
+#ifndef __CCE_KT_TEST__
+void add_custom_do(uint32_t blockDim, void *l2ctrl, void *stream, uint8_t* x, uint8_t* y, uint8_t* z)
+{
+    add_custom<<<blockDim, l2ctrl, stream>>>(x, y, z);
+}
+#endif
+```
+
+- kernel 签名从 5 参数 `(x, y, z, workspace, tiling)` 改为 3 参数 `(x, y, z)`——生成的 main.cpp 只为用例 json 里的输入输出分配内存，多了 workspace/tiling 会编译报未定义变量；
+- 补上加法算子实现（原来是 `// TODO` 空壳：`// TODO: user kernel impl`）。
+
+2. 用例 json：x、y、z 三个参数的 shape 都从 `[]` 改为 `[8, 2048]`（16384 个 fp16 元素），与 kernel 里的 `TOTAL_LENGTH = 8 * 2048` 对应。
+
+⚠️ 注意耦合关系：以后改用例 shape，kernel 里的 `TOTAL_LENGTH` 要同步改。
+
+编译和执行成功：
+CPU:
+```
+[100%] Built target add_custom_cpu
+INFO: compile op on cpu succeed!
+[SUCCESS][CORE_0][pid 6556] exit success!
+INFO: execute op on cpu succeed!
+```
+NPU:
+```
+-- The C compiler identification is GNU 9.4.0
+-- The CXX compiler identification is GNU 9.4.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Configuring done
+-- Generating done
+-- Build files have been written to: /mnt/workspace/test/src/simtest/20261202112045/AddCustom/build
+/opt/buildtools/cmake-3.20.5-linux-aarch64/bin/cmake -S/mnt/workspace/test/src/simtest/20261202112045/AddCustom -B/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build --check-build-system CMakeFiles/Makefile.cmake 0
+make  -f CMakeFiles/Makefile2 add_custom_npu
+make[1]: Entering directory '/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build'
+/opt/buildtools/cmake-3.20.5-linux-aarch64/bin/cmake -S/mnt/workspace/test/src/simtest/20261202112045/AddCustom -B/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build --check-build-system CMakeFiles/Makefile.cmake 0
+/opt/buildtools/cmake-3.20.5-linux-aarch64/bin/cmake -E cmake_progress_start /mnt/workspace/test/src/simtest/20261202112045/AddCustom/build/CMakeFiles 0
+make  -f CMakeFiles/Makefile2 CMakeFiles/add_custom_npu.dir/all
+make[2]: Entering directory '/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build'
+make  -f CMakeFiles/add_custom_npu.dir/build.make CMakeFiles/add_custom_npu.dir/depend
+make[3]: Entering directory '/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build'
+cd /mnt/workspace/test/src/simtest/20261202112045/AddCustom/build && /opt/buildtools/cmake-3.20.5-linux-aarch64/bin/cmake -E cmake_depends "Unix Makefiles" /mnt/workspace/test/src/simtest/20261202112045/AddCustom /mnt/workspace/test/src/simtest/20261202112045/AddCustom /mnt/workspace/test/src/simtest/20261202112045/AddCustom/build /mnt/workspace/test/src/simtest/20261202112045/AddCustom/build /mnt/workspace/test/src/simtest/20261202112045/AddCustom/build/CMakeFiles/add_custom_npu.dir/DependInfo.cmake --color=
+make[3]: Leaving directory '/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build'
+make  -f CMakeFiles/add_custom_npu.dir/build.make CMakeFiles/add_custom_npu.dir/build
+make[3]: Entering directory '/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build'
+ccec -x cce /mnt/workspace/test/src/sim_src/add_custom_sim.cpp -x c++ /mnt/workspace/test/src/simtest/20261202112045/AddCustom/main.cpp --cce-aicore-arch=dav-c220-vec -L/home/developer/Ascend/cann-9.0.0/toolkit/tools/simulator/Ascend910A/lib -L/home/developer/Ascend/cann-9.0.0/tools/tikicpulib/lib/Ascend910A -I/home/developer/Ascend/cann-9.0.0/include -I/home/developer/Ascend/cann-9.0.0/compiler/tikcpp/tikcfw -I/home/developer/Ascend/cann-9.0.0/compiler/tikcpp/tikcfw/impl -I/home/developer/Ascend/cann-9.0.0/compiler/tikcpp/tikcfw/interface -I/home/developer/Ascend/cann-9.0.0/tools/tikicpulib/lib/include -O2 -std=c++17 -L/home/developer/Ascend/cann-9.0.0/atc/lib64 -lruntime -lascendcl -lstdc++ -o /mnt/workspace/test/src/simtest/20261202112045/AddCustom/add_custom_npu
+make[3]: Leaving directory '/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build'
+Built target add_custom_npu
+make[2]: Leaving directory '/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build'
+/opt/buildtools/cmake-3.20.5-linux-aarch64/bin/cmake -E cmake_progress_start /mnt/workspace/test/src/simtest/20261202112045/AddCustom/build/CMakeFiles 0
+make[1]: Leaving directory '/mnt/workspace/test/src/simtest/20261202112045/AddCustom/build'
+/mnt/workspace/test/src/simtest/20261202112045/AddCustom
+INFO: compile op on npu succeed!
+[INFO] Succeeded to exec acl api aclrtCreateContext(&context, deviceId)
+[INFO] Succeeded to exec acl api aclrtCreateStream(&stream)
+[INFO] Succeeded to exec acl api aclrtMallocHost((void**)(&xHost), xByteSize)
+[INFO] Succeeded to exec acl api aclrtMalloc((void**)&xDevice, xByteSize, ACL_MEM_MALLOC_HUGE_FIRST)
+[INFO] Succeeded to exec acl api aclrtMemcpy(xDevice, xByteSize, xHost, xByteSize, ACL_MEMCPY_HOST_TO_DEVICE)
+[INFO] Succeeded to exec acl api aclrtMallocHost((void**)(&yHost), yByteSize)
+[INFO] Succeeded to exec acl api aclrtMalloc((void**)&yDevice, yByteSize, ACL_MEM_MALLOC_HUGE_FIRST)
+[INFO] Succeeded to exec acl api aclrtMemcpy(yDevice, yByteSize, yHost, yByteSize, ACL_MEMCPY_HOST_TO_DEVICE)
+[INFO] Succeeded to exec acl api aclrtMallocHost((void**)(&zHost), zByteSize)
+[INFO] Succeeded to exec acl api aclrtMalloc((void**)&zDevice, zByteSize, ACL_MEM_MALLOC_HUGE_FIRST)
+[INFO] Succeeded to exec acl api aclrtSynchronizeStream(stream)
+[INFO] Succeeded to exec acl api aclrtMemcpy(zHost, zByteSize, zDevice, zByteSize, ACL_MEMCPY_DEVICE_TO_HOST)
+[INFO] Succeeded to exec acl api aclrtMemcpy(xHost, xByteSize, xDevice, xByteSize, ACL_MEMCPY_DEVICE_TO_HOST)
+[INFO] aclrtDestroyStream successfully.
+INFO: execute op on npu succeed!
+```
+
+##### 9.1.6.2 验证方式
+
+日志中出现 `execute op on cpu succeed!` 或 `execute op on npu succeed!` 表示算子已执行。还需将输出与 CPU 参考值逐元素比对，才能判断结果是否正确。
+
+**方法一：用 NumPy 手工比对**
+
+请将命令中的时间戳目录替换为本次测试生成的目录。
+
+```bash
+cd /mnt/workspace/test/src/simtest/20261201152906/AddCustom && python3 - <<'EOF'
+import numpy as np
+f = "data/Test_AddCustom_001_case_001_ND_float16_"
+x = np.fromfile(f+"input_0.bin", np.float16); y = np.fromfile(f+"input_1.bin", np.float16)
+z = np.fromfile(f+"output_0.bin", np.float16)[:x.size]     # 必须截断：见下方说明
+r = (x + y).astype(np.float16)
+print("最大误差", np.abs(z-r).max(), "| allclose", np.allclose(z, r, atol=1e-3, rtol=1e-3), "| 全等", np.array_equal(z, r))
+# 定位差异：idx = np.argsort(-np.abs(z.astype('f4')-r.astype('f4')))[:5]
+EOF
+
+```
+验证结果：`最大误差 0.0 | allclose True | 全等 True`
+
+本例的测试工具按每个元素 4 字节写出输出，实际有效数据为连续的 FP16 值。读取前先核对用例形状和文件大小。例如，形状为 `[8, 512]` 时，文件为 16,384 字节，有效数据为前 4,096 个 FP16 元素。上文 `[8, 2048]` 用例有 16,384 个元素，应按实际元素数截取。
+
+**方法二：用 msaccucmp 比对精度**
+
+将以下脚本保存为 `bin_to_npy.py`。请仅向 `--golden` 传入可信的 NumPy 表达式。
+
+```python
+#!/usr/bin/env python3
+
+"""把 msopst/仿真产出的裸 .bin 转成 msaccucmp 可用的 .npy（含 golden 生成）。"""
+import argparse
+import os
+import sys
+import numpy as np
+
+def sanity(arr, label):
+    if not np.issubdtype(arr.dtype, np.floating):
+        return
+    if not np.isfinite(arr).all():
+        n = int((~np.isfinite(arr)).sum())
+        print(f"[WARN] {label}: {n} 个 inf/nan —— 检查溢出、未初始化 UB 或地址越界")
+    denorm = float((np.abs(arr) < np.finfo(arr.dtype).tiny).mean())
+    if denorm > 0.05:
+        print(f"[WARN] {label}: {denorm:.1%} 元素为非规格化/零 —— dtype 或 shape 很可能读错"f"（fp16 数据按 fp32 解释时就会出现此指纹）")
+
+def read_tensor(path, dtype, numel, label):
+    with open(path, 'rb') as fp:
+        raw = fp.read()
+    arr = np.frombuffer(raw, dtype=dtype)
+    if numel and arr.size != numel:
+        extra = arr[numel:]
+        padded = bool(not extra.any())
+        if padded:
+            print(f"[WARN] {label}: 文件 {len(raw)}B 解析出 {arr.size} 个 {dtype}，"f"期望 {numel} 个；尾部 {extra.size} 个元素全 0（over-alloc），已截断")
+            arr = arr[:numel]
+        else:
+            sys.exit(f"[ERROR] {label}: 元素数 {arr.size} != 期望 {numel}，"f"请检查 --dtype/--shape（尾部并非全 0，不能盲目截断）")
+    return arr
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('--bin', nargs='+', required=True, help='输入 .bin，1 个=直接转换，多个须配合 --golden')
+    p.add_argument('--names', nargs='+', default=None, help='golden 表达式里的变量名，顺序同 --bin')
+    p.add_argument('--golden', default=None, help='numpy 表达式，如 "x + y" / "np.tanh(x) * 0.5"')
+    p.add_argument('--dtype', default='float16', help='fp16 写 float16；int8/float32 等同理')
+    p.add_argument('--shape', default=None, help='如 8,512；用于元素数校验/截断与 reshape')
+    p.add_argument('--npy', required=True, help='输出 .npy 路径')
+    a = p.parse_args()
+    shape = tuple(int(v) for v in a.shape.split(',')) if a.shape else None
+    numel = int(np.prod(shape)) if shape else 0
+
+    if a.golden:
+        names = a.names or [f't{i}' for i in range(len(a.bin))]
+        if len(names) != len(a.bin):
+            sys.exit('[ERROR] --names 个数须与 --bin 一致')
+        env = {n: read_tensor(b, a.dtype, numel, n).reshape(shape) for n, b in zip(names, a.bin)}
+        env.update({'np': np, 'dtype': a.dtype})
+        out = eval(a.golden, {'__builtins__': {}}, env)
+        out = np.asarray(out, dtype=a.dtype)
+        src = f'golden("{a.golden}") of {", ".join(a.bin)}'
+    else:
+        out = read_tensor(a.bin[0], a.dtype, numel, os.path.basename(a.bin[0]))
+        if shape:
+            out = out.reshape(shape)
+        src = a.bin[0]
+
+    out = np.ascontiguousarray(out, dtype=a.dtype)
+    sanity(out, os.path.basename(a.npy))
+    os.makedirs(os.path.dirname(os.path.abspath(a.npy)) or '.', exist_ok=True)
+    np.save(a.npy, out)
+    print(f"[OK] {src}\n     -> {a.npy}  shape={out.shape} dtype={out.dtype} "
+          f"({out.nbytes}B, 源文件按 {a.dtype} 解释)")
+
+if __name__ == '__main__':
+    main()
+```
+
+在测试用例目录下分别生成输出文件和参考文件，再执行精度比对。以下命令对应 `[8, 2048]` 用例，复用时请按实际形状调整。
+
+```bash
+f=data/Test_AddCustom_001_case_001_ND_float16_
+python3 bin_to_npy.py --bin "${f}output_0.bin" --shape 8,2048 --npy cmp/my/my_data.npy
+python3 bin_to_npy.py --bin "${f}input_0.bin" "${f}input_1.bin" --names x y --golden "x + y" --shape 8,2048 --npy cmp/golden/golden_data.npy
+```
+
+```bash
+TK=/home/developer/Ascend/cann-9.0.0
+# my=仿真输出, golden=CPU 基准（.npy，传文件不传目录）
+python3 $TK/tools/operator_cmp/compare/msaccucmp.py file_compare \
+    -m cmp/my/my_data.npy -g cmp/golden/golden_data.npy -out cmp/out
+```
+验证结果：
+```
+CosineSimilarity MaxAbsoluteError AccumulatedRelativeError RelativeEuclideanDistance MeanAbsoluteError RootMeanSquareError MaxRelativeError MeanRelativeError
+1.000000         0.000000         0.000000                 0.000000                  0.000000          0.000000           0.000000        0.000000
+[INFO] The file compare result have been written to ".../cmp/out/file_result_20261201160146.txt"
+```
+
+### 9.2 msOpProf：算子性能采集
+
+#### 9.2.1 工具简介
+
+msOpProf 采集算子运行时的性能数据。将结果导入 MindStudio Insight 后，可以查看指令流水、源码热点和计算与访存负载。
+
+- **采集对象**：一个会发起 kernel launch 的可执行程序（caller），或 `--config` 指定的 `.o` + json。
+- **两条采集路径**：
+  - **上板采集**（需 NPU）：采集硬件计数器级指标（BasicInfo / MemoryUB / PipeUtilization / Roofline 等），得到绝对性能；
+  - **仿真采集**（`msopprof simulator`，CPU 仿真）：无卡时用 toolkit 内置仿真平台执行 caller，得到指令级 / 源码级 / 每核耗时数据，只能做相对瓶颈定位。
+- **命令格式**：`msopprof [可选参数] app [arguments]`——工具参数必须全部写在 app 之前，app 用位置参数传入（`--application` 已软弃用）。
+
+#### 9.2.2 案例：算子工程 aclnn 算子性能采集（AddCustom）
+
+> 本案例的算子来自**算子工程**：`build.sh` 编译产出 `libcust_opapi.so` 并经 `.run` 部署，caller 走完整 **aclnn 两段式 API** 链路发起真实 kernel launch。
+
+##### 9.2.2.1 准备被采集程序（caller）
+
+本例使用独立的调用程序（caller）构造输入张量，调用 aclnn 两段式接口，等待执行完成并检查输出。这里使用的形状是 `[8, 512]`，请确保部署的算子支持该形状。
+
+**输入与来源**：
+
+| 输入                                  | 产生阶段                    | 触发动作                                                                      | 证据                   |
+| ----------------------------------- | ----------------------- | ------------------------------------------------------------------------- | -------------------- |
+| `acl/acl.h`、`aclnn/acl_meta.h`      | 环境准备（装 CANN 即有）         | toolkit 自带                                                                | `$TK/include/`       |
+| `libascendcl.so`、`libnnopbase.so`   | 环境准备（装 CANN 即有）         | toolkit 自带                                                                | `$TK/lib64/`         |
+| `aclnn_add_custom.h/.cpp`           | 算子编译阶段（`bash build.sh`） | `npu_op_code_gen`(op_host/CMakeLists.txt:13) → `op_build`(func.cmake:639) | autogen 时间戳 17:18:46 |
+| `libcust_opapi.so`                  | 算子编译阶段（同上）              | `npu_op_library(cust_opapi ACLNN ...)` 编 autogen 的 .cpp（CMakeLists:22）    | 67632B               |
+| 头/库落到 `op_api/include`、`op_api/lib` | 部署阶段（`bash xxx.run`）    | CPack 安装                                                                  | 部署时间戳 17:18:55       |
+
+**执行**：
+
+1. 编写 `caller/execute_add_op.cpp`思路：
+总目标：造一个"走完整 aclnn 链路、会发起真实 kernel launch、且自带正确性自检"的 ACL 程序，供 msopprof 采集。每段都服务这个目标：
+
+| 代码段                                    | 编写思路（为什么）                                                                                                                                                                                   |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ① `aclrtGetDeviceCount` 自检             | fail-fast：无卡立即退出（码2），避免后续 ACL 调用崩溃；也是无卡环境的探测点                                                                                                                                               |
+| ② `aclInit→CreateContext→CreateStream` | aclnn 的前置三部曲：runtime 初始化 + 设备上下文 + 执行流。stream 是 kernel launch 的载体，没有它 API 无从下发                                                                                                              |
+| ③ 确定性数据 `x=i*0.5, y=i*0.25`            | 三重用意：(a) 可复现，两次采集业务结果可对照；(b) golden 易算 `ref=x+y`，不需外部期望文件；(c) i 到 4095→z 到 3071，故意覆盖大量级触发 fp16 舍入，验证相对容差                                                                                    |
+| ④ `aclrtMalloc`+`Memcpy` H2D           | 输入搬到设备显存——kernel 在设备侧读 GM，host 数据必须先上去                                                                                                                                                      |
+| ⑤ `aclCreateTensor`                    | aclnn API 收的是 `aclTensor*`（带 shape/dtype/stride/format 的张量描述），不是裸指针。这步把显存地址包装成 API 认识的张量：SHAPE={8,512}=4096、`ACL_FLOAT16`、ND                                                                |
+| ⑥ 循环20×两段式 API                         | `GetWorkspaceSize`：host 侧算 workspace + 建 executor（内部做 tiling/shape 推导）；`aclnnAddCustom`：真正发起 launch。两段式=aclnn 标准模式（先准备后执行）。循环20 ≥ msopprof 默认 warm-up 5，保证采到稳定样本；每次 `SynchronizeStream` 串行化 |
+| ⑦ 拷回 D2H + 逐元素自检                       | `ref=float(x)+float(y)`，容差 `1e-3+ref*1e-3`（相对容差，适配 fp16 ULP 随量级变粗）。让 caller 兼任"性能负载源 + 正确性验证器"，仿真里直接报 `[PASS]`                                                                              |
+| ⑧ 逆序释放                                 | DestroyTensor→Free→DestroyStream→DestroyContext→ResetDevice→Finalize，防泄漏                                                                                                                    |
+
+源码`caller/execute_add_op.cpp`:
+```cpp
+#include <cstdio>
+#include <cstdlib>
+#include <cmath>
+#include "acl/acl.h"
+#include "aclnn_add_custom.h"
+
+typedef _Float16 fp16;
+
+constexpr uint32_t NUM = 4096;
+constexpr int64_t DIM_NUM = 2;
+constexpr int64_t SHAPE[2] = {8, 512};
+constexpr int64_t STRIDE[2] = {512, 1};
+
+constexpr int LOOP = 20;
+
+#define CHECK(call)                                                            \
+    do {                                                                       \
+        aclError err = (call);                                                 \
+        if (err != ACL_SUCCESS) {                                              \
+            printf("[FAIL] %s -> %d at line %d\n", #call, err, __LINE__);      \
+            return 1;                                                          \
+        }                                                                      \
+    } while (0)
+
+int main()
+{
+    uint32_t devCnt = 0;
+    CHECK(aclrtGetDeviceCount(&devCnt));
+    printf("[INFO] device count = %u\n", devCnt);
+    if (devCnt == 0) {
+        printf("[FAIL] no available device\n");
+        return 2;
+    }
+    CHECK(aclInit(nullptr));
+    aclrtContext ctx = nullptr;
+    CHECK(aclrtCreateContext(&ctx, 0));
+    aclrtStream stream = nullptr;
+    CHECK(aclrtCreateStream(&stream));
+
+    size_t bytes = NUM * sizeof(fp16);
+    fp16 *hostX = new fp16[NUM];
+    fp16 *hostY = new fp16[NUM];
+    fp16 *hostZ = new fp16[NUM];
+    for (uint32_t i = 0; i < NUM; i++) {
+        hostX[i] = static_cast<fp16>(i * 0.5f);
+        hostY[i] = static_cast<fp16>(i * 0.25f);
+    }
+    void *dX = nullptr;
+    void *dY = nullptr;
+    void *dZ = nullptr;
+    CHECK(aclrtMalloc(&dX, bytes, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK(aclrtMalloc(&dY, bytes, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK(aclrtMalloc(&dZ, bytes, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK(aclrtMemcpy(dX, bytes, hostX, bytes, ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK(aclrtMemcpy(dY, bytes, hostY, bytes, ACL_MEMCPY_HOST_TO_DEVICE));
+
+    const aclTensor *x = aclCreateTensor(SHAPE, DIM_NUM, ACL_FLOAT16, STRIDE, 0, ACL_FORMAT_ND, SHAPE, DIM_NUM, dX);
+    const aclTensor *y = aclCreateTensor(SHAPE, DIM_NUM, ACL_FLOAT16, STRIDE, 0, ACL_FORMAT_ND, SHAPE, DIM_NUM, dY);
+    const aclTensor *z = aclCreateTensor(SHAPE, DIM_NUM, ACL_FLOAT16, STRIDE, 0, ACL_FORMAT_ND, SHAPE, DIM_NUM, dZ);
+
+    for (int i = 0; i < LOOP; i++) {
+        uint64_t wsSize = 0;
+        aclOpExecutor *executor = nullptr;
+        if (aclnnAddCustomGetWorkspaceSize(x, y, z, &wsSize, &executor) != 0) {
+            printf("[FAIL] GetWorkspaceSize\n");
+            return 3;
+        }
+        void *ws = nullptr;
+        if (wsSize > 0 && aclrtMalloc(&ws, wsSize, ACL_MEM_MALLOC_NORMAL_ONLY) != ACL_SUCCESS) {
+            printf("[FAIL] malloc workspace\n");
+            return 3;
+        }
+        if (aclnnAddCustom(ws, wsSize, executor, stream) != 0) {
+            printf("[FAIL] aclnnAddCustom\n");
+            return 3;
+        }
+        CHECK(aclrtSynchronizeStream(stream));
+        if (ws) {
+            aclrtFree(ws);
+        }
+    }
+
+    CHECK(aclrtMemcpy(hostZ, bytes, dZ, bytes, ACL_MEMCPY_DEVICE_TO_HOST));
+    uint32_t bad = 0;
+    float maxErr = 0.0f;
+    for (uint32_t i = 0; i < NUM; i++) {
+        float ref = static_cast<float>(hostX[i]) + static_cast<float>(hostY[i]);
+        float err = std::fabs(static_cast<float>(hostZ[i]) - ref);
+        if (err > maxErr) {
+            maxErr = err;
+        }
+        if (err > 1e-3f + ref * 1e-3f) {
+            bad++;
+        }
+    }
+    printf("[%s] loop=%d  错元素=%u  最大绝对误差=%.5f\n", bad == 0 ? "PASS" : "FAIL", LOOP, bad, maxErr);
+
+    aclDestroyTensor(x);
+    aclDestroyTensor(y);
+    aclDestroyTensor(z);
+
+    aclrtFree(dX);
+    aclrtFree(dY);
+    aclrtFree(dZ);
+
+    delete[] hostX;
+    delete[] hostY;
+    delete[] hostZ;
+
+    aclrtDestroyStream(stream);
+    aclrtDestroyContext(ctx);
+    aclrtResetDevice(0);
+    aclFinalize();
+
+    return bad == 0 ? 0 : 4;
+}
+```
+
+2. 编译：
+```bash
+g++ execute_add_op.cpp -o build/execute_add_op \
+  -I$TK/include \
+  -I$ASCEND_OPP_PATH/vendors/customize/op_api/include \
+  -L$TK/lib64 \
+  -L$ASCEND_OPP_PATH/vendors/customize/op_api/lib \
+  -lascendcl -lnnopbase -lcust_opapi \
+  -Wl,-rpath,$ASCEND_OPP_PATH/vendors/customize/op_api/lib:$TK/lib64
+```
+
+**输出**：`caller/build/execute_add_op`（77960B，可执行文件）。
+
+**判断依据**：
+- 编译退出码 0、产物存在；
+- 无卡直接运行：`[INFO] device count = 0` → `[FAIL] no available device`，退出码 2 —— 这是**预期行为**，证明程序自检有效，也说明采集必须走仿真注入（见 9.2.2.3 节）或真机（见 9.2.2.2 节）。
+
+##### 9.2.2.2 上板采集（需要 NPU）
+
+**阶段作用**：在真实 NPU 上采集硬件计数器级指标（BasicInfo/MemoryUB/PipeUtilization/Roofline 等），得到绝对性能。
+
+**输入与来源**：caller（9.2.2.1 节编出）+ 已部署算子（9.1.5 节部署）+ 真机设备。
+
+**执行与实测返回（无卡）**：
+
+```bash
+cd caller && msopprof --output=./msopprof_output_npu ./build/execute_add_op
+→ [ERROR] Device profiling is not supported on current chip.
+```
+
+**判断依据**：根因是 `aclrtGetDeviceCount=0`（无卡）。**本机此阶段不可行，属环境限制而非流程错误。**
+
+**有卡时的完整命令**：
+```bash
+msopprof --output=./msopprof_output_npu \
+  --aic-metrics=BasicInfo,MemoryUB,PipeUtilization,Roofline \
+  --kernel-name AddCustom --launch-count 5 --warm-up 5 ./build/execute_add_op
+```
+通过判据：无 ERROR、生成 OPPROF 目录、summary csv 含所选 metrics 列。
+
+**结论分析**：仿真数据只能做相对瓶颈定位；ArithmeticUtilization、真实带宽、Roofline 必须以上板数据为准。两条路径产物目录结构兼容，可用同一套解读方法。
+
+##### 9.2.2.3 仿真器性能采集（CPU 仿真）
+**阶段作用**：无 NPU 时，用 toolkit 内置软件仿真平台（PEM/camodel）执行 caller 并注入 DFX 采集内核，得到指令级/源码级/每核耗时数据。
+
+**输入与来源**：
+
+| 输入 | 来源与选择依据 |
+|---|---|
+| caller | 9.2.2.1 节编出 |
+| `--soc-version=Ascend910B1` | 来自 `$TK/aarch64-linux/simulator/` 目录名（符号链接到 `dav_2201`）。**不能**用案例的 `python3 -c "import acl; print(acl.get_soc_name())"`——无卡取不到值 |
+| 算子包目标 ascend910b | 编译时改投（CMakePresets 的 ASCEND_COMPUTE_UNIT 改为 ascend910b）。依据：msopprof DFX 注入内核只有 `dav-c220/dav-c310/dav-m200`；910A(`dav_1001`) 仿真目录只有 pvmodel、无 `libmodel_top.so`/`libruntime_camodel.so`，按 910A 采集会崩：`undefined symbol: _ZTI7pem_bus` |
+| 干净的目录权限 | `chmod -R go-w`，否则报 `is writable by any other users or group users` |
+
+**执行**：
+```bash
+cd caller
+msopprof simulator --soc-version=Ascend910B1 --output=./msopprof_output_sim ./build/execute_add_op
+```
+**注意（app 的传参写法）**：用位置参数传 app；`--application` 已提示 deprecated。
+
+|写法|示例|结果|
+|---|---|---|
+|位置参数（推荐）|`msopprof simulator --soc-version=... --output=... ./build/execute_add_op`|生效|
+|旧 flag|`msopprof simulator --application=./build/execute_add_op ...`|打印 deprecated 警告|
+
+**名词**：命令行参数分两类——选项参数带 `--name`（靠名字识别，顺序无关，如 `--output=./out`），**位置参数**不带任何前缀、靠"站在第几个位置"识别。`msopprof` 把被采集的可执行文件定义为位置参数：**第一个不带 `--` 的 token 起、至命令末尾，全部归 app**（含 app 自有参数），官方命令格式写作 `msopprof 可选参数 app [arguments]`。
+
+**为什么收敛成位置参数**：`msopprof` 是 launcher，既要解析自己的 `--xxx`，又要把 app 自有参数原样透传；用 `--application=` 把路径包成选项值时，划不清"从哪开始属于 app"的边界。由此派生两条硬约束：
+
+- 工具参数必须**全部写在 app 之前**。官方原文「使用 ./app 时，需将 msOpProf 的相关参数添加到 ./app 前，以确保相关功能生效」是**生效条件**而非风格建议，写反了参数会被吞掉或透传给 app；多算子示例亦注明「./test 为用户二进制文件，需放置在命令末尾」。
+- app 自有参数放最后，即便与工具参数同名（如 app 自己也有 `--output`）也不会冲突。
+
+**版本差异**：笔记所用版本在指定 `--application` 时会打印弃用警告。若安装版本的参数说明与示例不同，请先查看 `msopprof --help`，确认可执行文件的传参方式。
+
+**例外**：`--config`（`.o` + json 直接采集）不启动 app，与位置参数无关，不受上述约束。
+
+##### 9.2.2.4 仿真结果与判读
+
+**关键返回（实测）**：
+```
+[INFO] Chip 0 AIC / Scheduler / Soc periods: 200.0 / 200.0 / 105.0
+>>>> " PEM MODEL "  Total no. of 1 chip(s) Model Init Success!
+[INFO] <ProfInit> Start profiling on kernel: AddCustom_ab1b6750..._0
+[INFO] Extract 666 relations from kernel
+[INFO] Parse 4355 addr2line relations          ← -g 生效的直接证据
+[PASS] loop=20  错元素=0  最大绝对误差=1.00000   ← caller 业务自检通过
+Model RUN TIME: 7741.98 ms   Total tick: 61736
+core_name        duration_time(us)  running_time(us)
+core0.veccore0   1.64               1.42   ...（8 核，core6 为 1.81/1.43）
+[INFO] Profiling running finished. All task success.
+```
+
+**输出（目录结构，16M）**：
+```
+msopprof_output_sim/OPPROF_<时间戳>_<随机码>/
+├─ simulator/visualize_data.bin        5.97MB   Insight 可视化主数据
+├─ simulator/trace.json                4.75MB   Chrome tracing 时序（5227 事件：X=4691, M=200, B/E=112）
+├─ simulator/core{0..7}.veccore0/
+│   ├─ *_instr_exe.csv                 502 行/核  指令级：instr,addr,pipe,call_count,cycles,running_time,detail
+│   ├─ *_code_exe.csv                  167 行/核  源码级（依赖 -g）：code,call_count,cycles,running_time
+│   └─ trace.json                      单核时序
+├─ device0/AddCustom_<hash>_0/0/dump/*.o        参与 PC→源码反解的 kernel 二进制
+└─ dump/pc_start_addr.txt, object_dump.txt
+```
+
+**正确性判断依据**：
+1. 日志含 `All task success`；
+2. 每核 `*_instr_exe.csv` 行数 > 1（本次 8 核共 4016 行）；
+3. `*_code_exe.csv` 有数据行（本次共 1336 行）——只有表头 = kernel 缺 `-g`（编译选项见 9.1.4 节 add_ops_compile_options）。
+
+**结论分析**：
+- 业务正确性：仿真中 fp16 加法最大绝对误差 1.0 出现在 ~2049 量级（[2048,4096) 区间，ULP=2.0），属正常舍入，容差判据通过；
+- `duration_time`（含调度/等待）> `running_time`（实际占用），差值 ~13.9% → 存在事件等待/流水间隙；
+- `Parse 4355 addr2line relations` 数量级正常，说明符号链完整；
+- Model RUN TIME 是建模 wall 时间，**不代表算子耗时**；算子耗时看每核 us 级数据与 tick。
+
+#### 9.2.3 四种采集入口的选择
+
+> 本案例手写 caller 是为了同时演示"真实 launch + 正确性自检 + 仿真可跑"，**不是工具强制要求**。官方文档（hiascend《msOpProf 使用场景》《msOpProf 模式用户指南》、Ascend/msopprof 仓库）支持四条进入采集的路径，手写成本从零到高：
+
+| 入口 | 做法 | 手写成本 | 适用与代价 |
+|---|---|---|---|
+| ① `--config` 直采 | `.o` + json，工具自己喂输入拉起 kernel，**不启动任何 app** | 零 host 代码 | 最省事；`.o` 来源：算子工程编译自动生成，或从 kernel 直调一键式编译产物中提取。代价：不走 aclnn host 链路，测不到 tiling/launch 开销。注意 `--config` 场景仅支持 `LD_LIBRARY_PATH` 导入仿真库，不支持 `--soc-version` |
+| ② 复用官方 aclnn 样例 | 官方"采集 API 调用单算子"场景的样例工程**自带 `execute_add_op`**（CMake 一键编出），换算子只改算子名/头文件/shape | 改几行 | 本案例 caller 即该样例的加强版（多了自检 + 20 次循环）。官方流程：编译部署算子 → 编样例 caller → `msprof op execute_add_op` |
+| ③ 真实业务程序/模型脚本 | 采集对象是"任何会发起 kernel launch 的程序"，可直接 `msprof op python3 infer.py` 采 PyTorch（OpPlugin）/triton 算子 | 零新增代码 | 配合 `--kernel-name="Add\|MatMul"`、`--launch-count`、`--launch-skip-before-match`、`--mstx` 打点，从真实负载里筛出目标算子 |
+| ④ 自写 benchmark caller | 本案例路径：可控 shape + 确定性数据 + 自检 + 稳定采样次数 | 一次性投入 | 写一次长期复用，适合精细调优时控制变量、对比优化前后 |
+
+**真实算子性能采集的分层实践**（工程中是组合使用，不是单一方式）：
+
+- **开发期单算子调优**：②样例 caller 或 ④自写 benchmark 最常见——固定 shape、warm-up、循环次数才能控制变量对比优化前后；无卡阶段用 ①`--config` + simulator 快速看指令级瓶颈。
+- **集成/上线期**：③直接采真实模型或业务进程——先用 `msprof`（全量 timeline）看算子耗时排行找热点，再用 `msprof op` + `--kernel-name` 对热点算子做精细化 PMU 采集（PipeUtilization/Roofline 等）。此时**一行新代码都不用写**，负载就是现成的业务程序。
+
+**日常最省力组合**：单算子用 `--config` 或改官方样例；真实性能用现成模型脚本 + kernel-name 过滤。
 
 ## 附录
 

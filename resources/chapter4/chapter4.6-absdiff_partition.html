@@ -1,0 +1,881 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图4.6-1 分核、短块与 UB</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #f4f1e9;
+  --panel: #fffdf8;
+  --ink: #272a26;
+  --muted: #605f56;
+  --rule: #dedacf;
+  --sans: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: Consolas, "Microsoft YaHei", monospace;
+  --blue: #205786;
+  --sky: #e1eef9;
+  --teal: #096658;
+  --mint: #d9f2e9;
+  --amber: #92420c;
+  --apricot: #ffebce;
+  --stripe: repeating-linear-gradient(120deg, #fff1 0 4px, #a850132e 4px 6px);
+}
+:root[data-embedded] {
+  --paper: var(--surface-muted, #f4f1e9);
+  --panel: var(--surface, #fffdf8);
+  --ink: var(--text, #272a26);
+  --muted: var(--text-muted, #605f56);
+  --rule: var(--border, #dedacf);
+  --sans: var(--font-sans, "Segoe UI", "Microsoft YaHei", sans-serif);
+  --mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+[hidden], :root[data-embedded] h1 { display: none !important; }
+body { margin: 0; color: var(--ink); background: var(--paper); font: 15px/1.55 var(--sans); }
+main { max-width: 1080px; margin: auto; padding: clamp(12px, 2.5vw, 26px); }
+:root[data-embedded] main { padding: clamp(7px, 1.5vw, 16px); }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.3; margin-bottom: 6px; }
+h1 span { font: 700 .65em var(--mono); color: var(--blue); margin-right: .6em; }
+header p, .note { color: var(--muted); }
+header p { margin-bottom: 12px; }
+.note { font-size: 13px; }
+code, input, select { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+code { overflow-wrap: anywhere; }
+button, input, select {
+  color: var(--ink);
+  background: var(--panel);
+  font-size: inherit;
+  line-height: 1.4;
+  min-height: 36px;
+  border: 1px solid #b9b8af;
+  padding: 5px 10px;
+  border-radius: 7px;
+}
+button, select { cursor: pointer; }
+button { font-family: inherit; }
+button:hover, input:hover, select:hover { border-color: var(--blue); }
+:focus-visible { outline: 3px solid #1766bf; outline-offset: 2px; }
+input[aria-invalid="true"] { background: var(--apricot); color: var(--amber); border-color: var(--amber); }
+.box { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; }
+.bar, .presets, .heading, .legend, .math { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.bar, .heading { justify-content: space-between; }
+.controls, section, footer { padding: 14px clamp(10px, 2vw, 20px); }
+.controls { margin-bottom: 12px; }
+.presets { gap: 6px; }
+.presets button { border-color: var(--rule); }
+.presets [aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: white; }
+#reset { color: var(--blue); border-color: transparent; text-decoration: underline; text-underline-offset: 4px; }
+.parameters { display: grid; gap: 10px 18px; grid-template-columns: 1.22fr 1fr 1fr 1fr; margin-top: 12px; }
+.parameters label, .heading label { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.parameters label { white-space: nowrap; }
+.parameters input, .parameters select { width: 100%; min-width: 0; }
+.parameters input, .parameters select, .heading input, .heading select { color: var(--blue); font-weight: 700; }
+#round { width: 7.3em; }
+.message, footer { border-left: 3px solid var(--teal); background: var(--mint); color: var(--teal); }
+.message { padding: 10px 12px; border-radius: 0 6px 6px 0; }
+[role="alert"] { margin-top: 10px; color: var(--amber); border-color: var(--amber); background: var(--apricot); }
+section + section { border-top: 1px solid var(--rule); }
+h2 { font-size: 17px; line-height: 1.45; }
+h2 span:first-child { font: bold 14px var(--mono); color: var(--teal); margin-right: .65em; }
+.math { font-size: 14px; margin-top: 7px; gap: 2px 20px; }
+.rules, .budget-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.rules { margin-top: 6px; color: var(--blue); }
+math { font-size: 17px; }
+.budget-line math { font-weight: normal; }
+.explain { margin-top: 6px; }
+.track { display: flex; gap: 5px; margin-top: 10px; align-items: stretch; }
+.segment {
+  --tone: var(--blue);
+  --fill: var(--sky);
+  flex: var(--size) 1 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  background: var(--fill);
+  color: var(--tone);
+  border: 1px solid transparent;
+  padding: 0;
+  container-type: inline-size;
+}
+#tiles .segment { --tone: var(--teal); --fill: var(--mint); }
+.segment[aria-pressed="true"] { color: #fff; background: var(--tone); }
+.segment:hover { border-color: var(--tone); }
+.segment-label { padding: 6px 0; align-self: center; }
+.segment-label b { display: block; }
+.segment-label code { font-size: 13px; display: block; }
+.segment[aria-pressed="true"] b::before { content: "✓ "; }
+.strip { margin: 0 3px 3px; display: flex; height: 10px; overflow: hidden; border-radius: 0 0 4px 4px; }
+.strip i { flex: var(--size) 1 0; background: #67bdab; }
+.strip .pad { background: var(--stripe), #ffc176; min-width: 3px; }
+.strip.units { position: relative; }
+.strip.units::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to left, var(--panel) 1px, transparent 1px) 0 0 / calc(100% / var(--units)) 100%;
+}
+.skip { align-self: center; color: var(--muted); }
+.compressed { color: var(--blue); }
+.legend { font-size: 14px; font-weight: 600; gap: 4px 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 14px; height: 14px; border-radius: 3px; }
+.valid { color: var(--teal); background: var(--mint); border: 1px solid #80b9aa; }
+.pad { color: var(--amber); background: var(--stripe), var(--apricot); border: 1px solid #d59553; }
+.free { color: var(--muted); background: var(--paper); border: 1px dashed #999586; }
+.slots { margin-top: 10px; }
+.occupancy { display: flex; height: 12px; margin-bottom: 8px; }
+.occupancy i { flex: var(--size) 1 0; min-width: 0; border: none; }
+.occupancy .valid { background: #67bdab; }
+.occupancy .pad { background: var(--stripe), #ffc176; }
+.occupancy .free { outline: 1px dashed #999586; outline-offset: -1px; }
+.slot-row {
+  display: grid;
+  grid-template-columns: 4.5em repeat(var(--count), minmax(0, 1fr));
+  gap: 4px;
+  align-items: center;
+}
+.slot-row + .slot-row { margin-top: 4px; }
+.slot-row b { color: var(--muted); font-size: 13px; }
+.slot-row code { text-align: center; padding: 4px 0; font-size: 14px; font-weight: 600; border-radius: 4px; }
+.source .valid { background: var(--sky); color: var(--blue); border-color: #aac6df; }
+.source .free { background: transparent; border-color: transparent; }
+.slots .source:not(:first-child) { margin-top: 10px; }
+.binding { margin-top: 8px; color: var(--teal); font-weight: 600; }
+footer { border-radius: 0 0 11px 11px; }
+#budget { display: inline-block; max-width: 100%; }
+footer p { margin-top: 4px; font-size: 14px; }
+footer .note { margin-top: 6px; color: inherit; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+@container (width < 150px) {
+  .segment-label code { font-size: 12px; }
+  .segment-label b { font-size: 13px; }
+}
+@container (width < 76px) {
+  .segment-label code { font-size: 11px; }
+  .segment[aria-pressed="true"] b { text-decoration: underline; }
+  .segment[aria-pressed="true"] b::before { content: ""; }
+}
+@media (max-width: 780px) {
+  .parameters { gap: 10px; }
+  .parameters label { display: block; }
+  .parameters input, .parameters select { display: block; margin-top: 3px; }
+}
+@media (max-width: 580px) {
+  body { font-size: 14px; }
+  h1 span { display: block; margin-bottom: 4px; }
+  h2 { font-size: 16px; }
+  button, input, select { padding-inline: 7px; }
+  .parameters { grid-template-columns: 1.1fr 1fr; }
+  .bar, .heading { gap: 7px; }
+  .bar { display: grid; grid-template-columns: 1fr 1fr; }
+  .presets { display: contents; }
+  .presets button { padding-inline: 3px; }
+  .math, .legend { font-size: 13px; gap: 3px 10px; }
+  .rules, .budget-line { gap: 5px 12px; }
+  math { font-size: 16px; }
+  .track { gap: 3px; }
+  .slot-row { gap: 2px; grid-template-columns: 3.7em repeat(var(--count), minmax(0, 1fr)); }
+  .slot-row b, .slot-row code { font-size: 12px; }
+  .strip { margin-inline: 2px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span>图4.6-1</span> 分核、短块与 UB</h1>
+    <p>浏览器推演 FP32 AbsDiff。点核、选轮，追踪 GM 下标到 UB 槽号。编号从 0 开始，区间左闭右开。</p>
+  </header>
+  <div class="box controls">
+    <div class="bar">
+      <div class="presets" id="presets" role="group" aria-label="分核示例"></div>
+      <button type="button" id="reset">复位</button>
+    </div>
+    <div class="parameters">
+      <label>N 有效项数<input id="n" type="number" inputmode="numeric" aria-describedby="error"></label>
+      <label>C 核数上限<input id="c" type="number" inputmode="numeric" aria-describedby="error"></label>
+      <label>T 每轮容量<input id="t" type="number" inputmode="numeric" aria-describedby="error"></label>
+      <label>B 每队列块数<select id="b" aria-describedby="error"></select></label>
+    </div>
+    <p id="error" class="message" role="alert" hidden></p>
+  </div>
+  <p id="empty" class="message" hidden>空输入，U = P = K = 0。Host 直接返回空结果，不启动核，不求商余，也无需分配队列。</p>
+  <div class="box diagram" id="diagram" hidden>
+    <section aria-labelledby="gm-heading">
+      <div class="heading">
+        <h2 id="gm-heading"><span>01</span>GM 按份分核</h2>
+        <label>核号 b<select id="core"></select></label>
+      </div>
+      <div class="rules">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow><mi>U</mi><mo>=</mo><mo>⌈</mo><mi>N</mi><mo>/</mo><mi>A</mi><mo>⌉</mo></mrow>
+            <annotation encoding="application/x-tex">U=\lceil N/A\rceil</annotation>
+          </semantics>
+        </math>
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow><mi>P</mi><mo>=</mo><mi>A</mi><mi>U</mi></mrow>
+            <annotation encoding="application/x-tex">P=AU</annotation>
+          </semantics>
+        </math>
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow><mi>K</mi><mo>=</mo><mi>min</mi><mo>(</mo><mi>C</mi><mo>,</mo><mi>U</mi><mo>)</mo></mrow>
+            <annotation encoding="application/x-tex">K=\min(C,U)</annotation>
+          </semantics>
+        </math>
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow><mi>q</mi><mo>=</mo><mo>⌊</mo><mi>U</mi><mo>/</mo><mi>K</mi><mo>⌋</mo></mrow>
+            <annotation encoding="application/x-tex">q=\lfloor U/K\rfloor</annotation>
+          </semantics>
+        </math>
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow><mi>r</mi><mo>=</mo><mi>U</mi><mo>mod</mo><mi>K</mi></mrow>
+            <annotation encoding="application/x-tex">r=U\bmod K</annotation>
+          </semantics>
+        </math>
+      </div>
+      <div id="global-math" class="math"></div>
+      <p id="shares" class="explain"></p>
+      <div id="cores" class="track" role="group" aria-label="各核的全局区间"></div>
+      <p id="core-caption" class="note explain"></p>
+    </section>
+    <section aria-labelledby="tile-heading">
+      <div class="heading">
+        <h2 id="tile-heading"><span>02</span><span id="tile-title"></span></h2>
+        <label>轮号<input id="round" type="number" inputmode="numeric" aria-describedby="round-error"></label>
+      </div>
+      <div class="rules">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow>
+              <msub><mi>s</mi><mi>b</mi></msub><mo>=</mo><mi>A</mi><mo>(</mo><mi>b</mi><mi>q</mi>
+              <mo>+</mo><mi>min</mi><mo>(</mo><mi>b</mi><mo>,</mo><mi>r</mi><mo>)</mo><mo>)</mo>
+            </mrow>
+            <annotation encoding="application/x-tex">s_b=A(bq+\min(b,r))</annotation>
+          </semantics>
+        </math>
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow>
+              <msub><mi>L</mi><mi>b</mi></msub><mo>=</mo><mi>A</mi><mo>(</mo><mi>q</mi><mo>+</mo>
+              <msub><mn mathvariant="bold">1</mn><mrow><mi>b</mi><mo>&lt;</mo><mi>r</mi></mrow></msub><mo>)</mo>
+            </mrow>
+            <annotation encoding="application/x-tex">L_b=A(q+\mathbf{1}_{b&lt;r})</annotation>
+          </semantics>
+        </math>
+      </div>
+      <div id="core-math" class="math"></div>
+      <div id="tiles" class="track" role="group" aria-label="本核各轮的全局区间"></div>
+      <p id="tile-caption" class="note explain"></p>
+      <p id="round-error" class="message" role="alert" hidden></p>
+    </section>
+    <section id="detail" aria-labelledby="ub-heading">
+      <div class="heading">
+        <h2 id="ub-heading"><span>03</span><span id="ub-title"></span></h2>
+        <div class="legend">
+          <span><i class="valid"></i><span id="valid"></span></span>
+          <span><i class="pad"></i><span id="pad"></span></span>
+          <span><i class="free"></i><span id="free"></span></span>
+        </div>
+      </div>
+      <div class="slots" id="slots" role="img"></div>
+      <p class="note explain" id="scale"></p>
+      <div class="rules">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow><mi>g</mi><mo>=</mo><msub><mi>s</mi><mi>b</mi></msub><mo>+</mo><mi>o</mi></mrow>
+            <annotation encoding="application/x-tex">g=s_b+o</annotation>
+          </semantics>
+        </math>
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow>
+              <mi>m</mi><mo>=</mo><mi>min</mi><mo>(</mo><mi>T</mi><mo>,</mo>
+              <msub><mi>L</mi><mi>b</mi></msub><mo>−</mo><mi>o</mi><mo>)</mo>
+            </mrow>
+            <annotation encoding="application/x-tex">m=\min(T,L_b-o)</annotation>
+          </semantics>
+        </math>
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow>
+              <mi>v</mi><mo>=</mo><mi>min</mi><mo>(</mo><mi>m</mi><mo>,</mo>
+              <mi>N</mi><mo>−</mo><mi>g</mi><mo>)</mo>
+            </mrow>
+            <annotation encoding="application/x-tex">v=\min(m,N-g)</annotation>
+          </semantics>
+        </math>
+      </div>
+      <div id="tile-math" class="math"></div>
+      <p class="binding" id="binding"></p>
+      <p class="explain" id="interpret"></p>
+    </section>
+    <footer id="cost">
+      <strong class="budget-line">每核三队列预算
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <semantics>
+            <mrow>
+              <mn id="queue-count"></mn><mo>×</mo><mi>B</mi><mo>×</mo><mi>T</mi><mo>×</mo>
+              <mn id="fp32-bytes"></mn><mspace width=".25em"></mspace><mtext>字节</mtext>
+            </mrow>
+            <annotation encoding="application/x-tex" id="budget-tex"></annotation>
+          </semantics>
+        </math>
+        <code id="budget"></code>
+      </strong>
+      <p id="capacity"></p>
+      <p class="note" id="contract"></p>
+    </footer>
+  </div>
+  <p class="sr-only" id="status" role="status" aria-atomic="true"></p>
+</main>
+<script>
+"use strict";
+
+const ALIGN_BYTES = 32;
+const FP32_BYTES = Float32Array.BYTES_PER_ELEMENT;
+const UNIT = ALIGN_BYTES / FP32_BYTES;
+const QUEUE_COUNT = 3;
+const BUDGET_TEX =
+    String.raw`${QUEUE_COUNT}\times B\times T\times ${FP32_BYTES}\,\text{字节}`;
+const OUTPUT_SENTINEL = -1;
+const EMPTY = 0;
+const FIRST = 0;
+const STRIDE = 1;
+const EVEN_WEIGHT = 1;
+const FOCUS_OPTIONS = {
+  preventScroll : true
+};
+const GM_ROW = "GM 下标";
+const UB_ROW = "UB 槽号";
+const EXTRA_UNIT = 1;
+const SINGLE_BUFFER = 1;
+const DOUBLE_BUFFER = 2;
+const SINGLE_CORE = 1;
+const DEFAULT = {
+  n : 37,
+  c : 3,
+  t : 16,
+  b : SINGLE_BUFFER
+};
+const EXAMPLES = [
+  {label : "37 项 · 三核", values : DEFAULT},
+  {label : "37 项 · 单核", values : {...DEFAULT, c : SINGLE_CORE}},
+  {label : "129 项 · 四核", values : {...DEFAULT, n : 129, c : 4}},
+  {label : "7 项", values : {...DEFAULT, n : 7}},
+  {label : "0 项", values : {...DEFAULT, n : EMPTY}},
+];
+const LIMITS = {
+  n : {min : EMPTY, max : 4194304, step : STRIDE},
+  c : {min : SINGLE_CORE, max : 32, step : STRIDE},
+  t : {min : UNIT, max : 4096, step : UNIT},
+  b : {min : SINGLE_BUFFER, max : DOUBLE_BUFFER, step : STRIDE},
+};
+const DIGITS = /^\d+$/;
+const CORE = "核";
+const ROUND = "轮";
+const VALID = "valid";
+const PAD = "pad";
+const FREE = "free";
+const MAX_SEGMENTS = 7;
+const MIN_SEGMENT_PX = 64;
+const MIN_SHARE_PX = 50;
+const SKIP_PX = 20;
+const SEGMENT_GAP_PX = 5;
+const CHAR_PX = 8;
+const NARROW_LABEL_PX = 76;
+const SMALL_CHAR_PX = 6;
+const LABEL_INSET_PX = 6;
+const WINDOW_RADIUS = 1;
+const UNIT_TICK_LIMIT = 32;
+const DETAIL_LIMIT = 16;
+const ROW_HEADER_PX = 74;
+const MIN_SLOT_PX = 23;
+const SLOT_INSET_PX = 8;
+
+const find = id => document.getElementById(id);
+const interval = (start, end) => `[${start},${end})`;
+const last = count => count - STRIDE;
+const coreField = find("core");
+const roundField = find("round");
+let model;
+let currentCore;
+let diagramWidth;
+
+// 只列核。每轮的起点由轮号直接求出，前面的轮都恰好搬 T 项。
+function partition({n, c, t, b}) {
+  const u = Math.ceil(n / UNIT);
+  const p = u * UNIT;
+  const k = Math.min(c, u);
+  if (k === EMPTY)
+    return {n, u, p, k};
+  const q = Math.floor(u / k);
+  const r = u % k;
+  const cores = Array.from({length : k}, (_, id) => {
+    const start = UNIT * (id * q + Math.min(id, r));
+    const length = UNIT * (id < r ? q + EXTRA_UNIT : q);
+    return {
+      id,
+      start,
+      length,
+      end : start + length,
+      rounds : Math.ceil(length / t)
+    };
+  });
+  return {
+    n,
+    c,
+    t,
+    b,
+    u,
+    p,
+    k,
+    q,
+    r,
+    cores,
+    budget : QUEUE_COUNT * b * t * FP32_BYTES
+  };
+}
+
+function tileAt(core, id) {
+  const offset = id * model.t;
+  const start = core.start + offset;
+  const length = Math.min(model.t, core.length - offset);
+  const valid = Math.min(length, model.n - start);
+  return {
+    id,
+    offset,
+    start,
+    length,
+    end : start + length,
+    valid,
+    pad : length - valid,
+    free : model.t - length
+  };
+}
+
+function limitsFor(field, {min, max, step}) {
+  field.min = min;
+  field.max = max;
+  field.step = step;
+  field.title = `${min} 至 ${max}，步长 ${step}`;
+}
+
+function readField(field, {min, max, step}, name) {
+  const value = Number(field.value);
+  let error = "";
+  if (!DIGITS.test(field.value) || value < min || value > max) {
+    error = `${name} 请输入 ${min} 至 ${max} 的十进制整数。`;
+  } else if (value % step !== EMPTY) {
+    error = `${name} 必须是 ${step} 的倍数，每份含 ${UNIT} 项。`;
+  }
+  field.setAttribute("aria-invalid", String(Boolean(error)));
+  return {value, error};
+}
+
+function message(id, text) {
+  const output = find(id);
+  output.hidden = !text;
+  output.textContent = text;
+}
+
+function math(id, ...lines) {
+  find(id).replaceChildren(...lines.map(line => {
+    const code = document.createElement("code");
+    code.textContent = line;
+    return code;
+  }));
+}
+
+function showGlobal() {
+  const {u, p, k, n, c, q, r, cores} = model;
+  math("global-math", `U = ⌈${n} / ${UNIT}⌉ = ${u}`,
+       `P = ${UNIT} × ${u} = ${p}`, `K = min(${c}, ${u}) = ${k}`,
+       `U = K × q + r = ${k} × ${q} + ${r}`);
+  const extra =
+      r ? `前 r = ${r} 个核各多领 ${EXTRA_UNIT} 份` : `余数 r = ${r}，刚好均分`;
+  const reduced = k < c ? `只有 ${u} 份，实际启动 ${k} 核。` : "";
+  find("shares").textContent =
+      `每份 A = ${UNIT} 项，共 ${ALIGN_BYTES} B（每项 ${FP32_BYTES} B）。${
+          reduced}每核先领 q = ${q} 份，${extra}。`;
+  const padding = p > n ? `，斜纹区补零 ${interval(n, p)}` : "，无需补齐";
+  const total = cores.reduce((sum, core) => sum + core.rounds, EMPTY);
+  const work = total === k ? `${k} 核各一轮`
+               : k === SINGLE_CORE ? `单核顺序处理 ${total} 轮`
+                                   : `${k} 核合计 ${total} 块`;
+  find("core-caption").textContent = `绿条为有效项 ${interval(FIRST, n)}${
+      padding}。${work}，连续覆盖 ${interval(FIRST, p)}。`;
+  coreField.replaceChildren(...cores.map(({id}) => new Option(id, id)));
+}
+
+function selectCore(id) {
+  currentCore = model.cores[id];
+  coreField.value = id;
+  const {start, length, rounds} = currentCore;
+  const {q, r} = model;
+  find("tile-title").textContent = `核 ${id} · 共 ${rounds} 轮`;
+  const share = id < r ? `(${q} + ${EXTRA_UNIT})` : q;
+  math("core-math",
+       `s = ${UNIT} × (${id} × ${q} + min(${id}, ${r})) = ${start}`,
+       `L = ${UNIT} × ${share} = ${length}`);
+  const tail = tileAt(currentCore, last(rounds));
+  const full = last(rounds);
+  const lengths =
+      rounds <= MAX_SEGMENTS
+          ? "轮长 " + Array
+                          .from({length : rounds},
+                                (_, index) => tileAt(currentCore, index).length)
+                          .join("、")
+          : `前 ${full} 轮各 ${model.t} 项，末轮 ${tail.length}`;
+  find("tile-caption").textContent = `本核 ${
+      interval(start, currentCore.end)}，${lengths} 项。选核后先看末轮。`;
+  limitsFor(roundField, {min : FIRST, max : last(rounds), step : STRIDE});
+  roundField.value = last(rounds);
+  renderSelection();
+}
+
+// 大数组只画首、尾及选中窗口。根据可用宽度决定是否保留相邻项。
+function visibleIds(count, selected, width) {
+  const limit = Math.min(MAX_SEGMENTS, Math.floor(width / MIN_SEGMENT_PX));
+  if (count <= limit)
+    return Array.from({length : count}, (_, id) => id);
+  const ids = new Set([ FIRST, last(count) ]);
+  if (selected !== null) {
+    ids.add(selected);
+    const radius =
+        width >= MAX_SEGMENTS * MIN_SEGMENT_PX ? WINDOW_RADIUS : EMPTY;
+    for (let d = STRIDE; d <= radius; d += STRIDE) {
+      if (selected >= d)
+        ids.add(selected - d);
+      if (selected + d < count)
+        ids.add(selected + d);
+    }
+  }
+  return Array.from(ids).sort((a, b) => a - b);
+}
+
+function stripFor({length, start}) {
+  const bar = document.createElement("span");
+  bar.className = "strip";
+  const valid = Math.min(length, model.n - start);
+  const used = document.createElement("i");
+  used.style.setProperty("--size", valid);
+  bar.append(used);
+  if (valid < length) {
+    const padding = document.createElement("i");
+    padding.className = PAD;
+    padding.style.setProperty("--size", length - valid);
+    bar.append(padding);
+  }
+  if (length <= UNIT_TICK_LIMIT * UNIT) {
+    bar.classList.add("units");
+    bar.style.setProperty("--units", length / UNIT);
+  }
+  return bar;
+}
+
+function renderTrack(root, name, count, selected, getPart, onPick) {
+  const width = root.clientWidth;
+  const parts = visibleIds(count, selected, width).map(getPart);
+  const compressed = count > parts.length;
+  const gaps =
+      parts.filter(({id}, i) => i && id > parts[i - STRIDE].id + STRIDE).length;
+  const available =
+      width - gaps * SKIP_PX - last(parts.length) * SEGMENT_GAP_PX;
+  const total = parts.reduce((sum, part) => sum + part.length, EMPTY);
+  const even =
+      compressed ||
+      parts.some(part => available * part.length / total < MIN_SHARE_PX);
+  const intervals = parts.map(({start, end}) => interval(start, end));
+  const room = part =>
+      even ? available / parts.length : available * part.length / total;
+  const compact = parts.some((part, i) => {
+    const charWidth = room(part) < NARROW_LABEL_PX ? SMALL_CHAR_PX : CHAR_PX;
+    return room(part) < intervals[i].length * charWidth + LABEL_INSET_PX;
+  });
+  const items = [];
+  let previous;
+  for (const [i, part] of parts.entries()) {
+    const {id, length} = part;
+    if (previous !== undefined && id > previous + STRIDE) {
+      const skip = document.createElement("span");
+      skip.className = "skip";
+      skip.textContent = "…";
+      skip.title = `省略${name} ${previous + STRIDE} 至 ${last(id)}`;
+      items.push(skip);
+    }
+    previous = id;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "segment";
+    button.style.setProperty("--size", even ? EVEN_WEIGHT : length);
+    button.setAttribute("aria-pressed", String(id === selected));
+    const padded = Math.max(EMPTY, part.end - model.n);
+    const description =
+        `${name} ${id} ${intervals[i]}，${length} 项，含 ${padded} 项补齐`;
+    button.title = description;
+    button.setAttribute("aria-label", description);
+    const label = document.createElement("span");
+    label.className = "segment-label";
+    const title = document.createElement("b");
+    title.textContent = `${name} ${id}`;
+    const range = document.createElement("code");
+    range.textContent = compact ? `${length} 项` : intervals[i];
+    label.append(title, range);
+    button.append(label, stripFor(part));
+    button.addEventListener("click", () => {
+      onPick(id);
+      root.querySelector('[aria-pressed="true"]').focus(FOCUS_OPTIONS);
+    });
+    items.push(button);
+  }
+  root.replaceChildren(...items);
+  const caption = root.nextElementSibling;
+  caption.querySelector(".compressed")?.remove();
+  if (even || compact) {
+    const notice = document.createElement("span");
+    notice.className = "compressed";
+    notice.textContent = compressed
+                             ? ` 等宽缩略，… 省略中段，可按${name}号跳转。`
+                         : even ? " 窄段等宽显示。"
+                                : " 按项数显示。";
+    caption.append(notice);
+  }
+}
+
+// UB 槽只给本轮搬入的 m 项分配 GM 来源，未用槽没有对应全局下标。
+function drawRow(label, cells) {
+  const source = label === GM_ROW;
+  const row = document.createElement("div");
+  row.className = source ? "slot-row source" : "slot-row";
+  row.style.setProperty("--count", cells.length);
+  const heading = document.createElement("b");
+  heading.textContent = label;
+  row.append(heading);
+  for (const {kind, gm, ub} of cells) {
+    const cell = document.createElement("code");
+    cell.className = kind;
+    const text = String(source ? gm : ub);
+    const [left, right] = text.split(",");
+    if (right) {
+      cell.append(left + ",", document.createElement("wbr"), right);
+    } else {
+      cell.textContent = text;
+    }
+    row.append(cell);
+  }
+  find("slots").append(row);
+}
+
+function showSlots(tile) {
+  const {length, start, valid, pad, free, end} = tile;
+  const {t} = model;
+  const slots = find("slots");
+  slots.replaceChildren();
+  const ranges = [
+    {kind : VALID, name : "有效", left : FIRST, right : valid},
+    {kind : PAD, name : "补齐", left : valid, right : length},
+    {kind : FREE, name : "未用", left : length, right : t},
+  ];
+  for (const {kind, name, left, right} of ranges) {
+    find(kind).textContent = `${name} ${right - left}`;
+  }
+  const groups = ranges.filter(group => group.right > group.left);
+  const noSource = "—";
+  const groupCells = groups.map(
+      ({kind, name, left, right}) => ({
+        kind,
+        name,
+        gm : kind === FREE ? noSource : interval(start + left, start + right),
+        ub : interval(left, right)
+      }));
+  const descriptions =
+      groupCells.map(({name, gm, ub}) =>
+                         `${name}槽 ${ub}` +
+                         (gm === noSource ? "，不访问 GM" : `，来自 GM ${gm}`));
+  slots.setAttribute("aria-label", descriptions.join("。"));
+  const width = slots.clientWidth - ROW_HEADER_PX;
+  const perSlot =
+      Math.max(MIN_SLOT_PX, String(last(end)).length * CHAR_PX + SLOT_INSET_PX);
+  const block = t * perSlot <= width ? t : UNIT;
+  const detail = t <= DETAIL_LIMIT && block * perSlot <= width;
+  if (detail) {
+    for (let begin = FIRST; begin < t; begin += block) {
+      const cells = Array.from({length : block}, (_, i) => {
+        const ub = begin + i;
+        const kind = ub < valid ? VALID : ub < length ? PAD : FREE;
+        return {kind, ub, gm : ub < length ? start + ub : noSource};
+      });
+      drawRow(GM_ROW, cells);
+      drawRow(UB_ROW, cells);
+    }
+  } else {
+    const occupancy = document.createElement("div");
+    occupancy.className = "occupancy";
+    for (const {kind, left, right} of groups) {
+      const segment = document.createElement("i");
+      segment.className = kind;
+      segment.style.setProperty("--size", right - left);
+      occupancy.append(segment);
+    }
+    slots.append(occupancy);
+    drawRow(GM_ROW, groupCells);
+    drawRow(UB_ROW, groupCells);
+  }
+  const mode = detail ? "每列一项" : "上条按容量占比绘制，下方区间等宽显示";
+  find("scale").textContent = `${mode}。` +
+                              (pad ? "斜纹项读入两个零，写回零。" : "") +
+                              (free ? "虚线槽未用，不读写 GM。" : "");
+}
+
+function explainTile(tile) {
+  const {n, t, b, k, cores, budget, p} = model;
+  const {id, offset, start, length, valid, pad, free, end} = tile;
+  const {start : base, length : span} = currentCore;
+  find("ub-title").textContent = `轮 ${id} 装入 UB`;
+  showSlots(tile);
+  math("tile-math", `o = ${id} × ${t} = ${offset}`,
+       `g = ${base} + ${offset} = ${start}`,
+       `m = min(${t}, ${span} − ${offset}) = ${length}`,
+       `v = min(${length}, ${n} − ${start}) = ${valid}`);
+  const address = `GM ${interval(start, end)} → UB ${interval(FIRST, length)}`;
+  find("binding").textContent =
+      `${address}。视图已绑定本核起点，xGm[${offset}] 对应 x[${start}]。`;
+  const advance = offset + length;
+  const progress = advance === span ? `本轮后 o + m = ${span}，本核完成。`
+                                    : `下一轮局部偏移 o + m = ${advance}。`;
+  const meaning = free ? `短块只搬 ${length} 项` : `本轮搬满 ${length} 项`;
+  const tail =
+      pad ? `，其中 ${pad} 项补零，只交付前 ${valid} 项。` : "，全是有效项。";
+  const lastCore = cores[last(k)];
+  const finalTile = tileAt(lastCore, last(lastCore.rounds));
+  const other = cores.find(core => core.length % t && core !== lastCore);
+  let contrast = "";
+  if (other && finalTile.pad && !finalTile.free) {
+    const shortTile = tileAt(other, last(other.rounds));
+    contrast =
+        `比较两核的末轮，核 ${other.id} 的 ${shortTile.length} 项全有效，核 ${
+            lastCore.id} 搬满 ${t} 项却有 ${finalTile.pad} 项补齐。`;
+  }
+  find("interpret").textContent = meaning + tail + progress + contrast;
+  find("budget").textContent =
+      `${QUEUE_COUNT} × ${b} × ${t} × ${FP32_BYTES} = ${budget} B`;
+  find("capacity").textContent = `x、y、z 各 ${b} 块，按 T 为每块分配 ${
+      t *
+      FP32_BYTES} B，未计临时区。搬入、Sub、Abs 和写回都用 m = ${length} 项。`;
+  const host = `三路 GM 各分配 ${p} 项，输出预置 ${
+      OUTPUT_SENTINEL}。同步后检查 ${p} 项，交付前 ${n} 项。`;
+  const external = `若只分配 N 项，另传有效长度，本轮每路 GM 仅读或写 ${
+      valid * FP32_BYTES} B，补齐限于 UB。`;
+  find("contract").textContent = host + external;
+  find("status").textContent = `U 为 ${model.u}，P 为 ${p}，K 为 ${k}。核 ${
+      currentCore.id}，轮 ${id}，全局 ${interval(start, end)}，有效 ${
+      valid}，补齐 ${pad}，未用 ${free}，每核队列 ${budget} 字节。`;
+}
+
+function renderSelection() {
+  diagramWidth = find("cores").clientWidth;
+  const {value, error} = readField(
+      roundField, {min : FIRST, max : last(currentCore.rounds), step : STRIDE},
+      "轮号");
+  message("round-error", error);
+  find("detail").hidden = Boolean(error);
+  find("cost").hidden = Boolean(error);
+  renderTrack(find("cores"), CORE, model.k, currentCore.id,
+              id => model.cores[id], selectCore);
+  renderTrack(find("tiles"), ROUND, currentCore.rounds, error ? null : value,
+              id => tileAt(currentCore, id), id => {
+                roundField.value = id;
+                renderSelection();
+              });
+  if (error) {
+    find("status").textContent = "";
+    return;
+  }
+  explainTile(tileAt(currentCore, value));
+}
+
+function refresh(keepPosition) {
+  const values = {};
+  const errors = [];
+  for (const [key, limits] of Object.entries(LIMITS)) {
+    const {value, error} = readField(find(key), limits, key.toUpperCase());
+    values[key] = value;
+    if (error)
+      errors.push(error);
+  }
+  message("error", errors.join(" "));
+  for (const [index, example] of EXAMPLES.entries()) {
+    const active =
+        !errors.length &&
+        Object.keys(values).every(key => values[key] === example.values[key]);
+    find("presets").children[index].setAttribute("aria-pressed",
+                                                 String(active));
+  }
+  const preserve = keepPosition && !find("diagram").hidden &&
+                   values.n === model.n && values.c === model.c &&
+                   values.t === model.t;
+  find("empty").hidden = errors.length > EMPTY || values.n !== EMPTY;
+  find("diagram").hidden = errors.length > EMPTY || values.n === EMPTY;
+  if (find("diagram").hidden) {
+    find("status").textContent = errors.length ? "" : find("empty").textContent;
+    return;
+  }
+  model = partition(values);
+  if (preserve) {
+    currentCore = model.cores[currentCore.id];
+    renderSelection();
+  } else {
+    showGlobal();
+    selectCore(last(model.k));
+  }
+}
+
+function applyExample(values) {
+  for (const [key, value] of Object.entries(values))
+    find(key).value = value;
+  refresh();
+}
+
+for (const {label, values} of EXAMPLES) {
+  const preset = document.createElement("button");
+  preset.type = "button";
+  preset.textContent = label;
+  preset.addEventListener("click", () => applyExample(values));
+  find("presets").append(preset);
+}
+for (const count of [SINGLE_BUFFER, DOUBLE_BUFFER]) {
+  find("b").add(new Option(count, count));
+}
+for (const [key, limits] of Object.entries(LIMITS)) {
+  const field = find(key);
+  const isBuffer = field === find("b");
+  if (!isBuffer)
+    limitsFor(field, limits);
+  field.addEventListener("input", () => refresh(isBuffer));
+}
+find("queue-count").textContent = QUEUE_COUNT;
+find("fp32-bytes").textContent = FP32_BYTES;
+find("budget-tex").textContent = BUDGET_TEX;
+find("reset").addEventListener("click", () => applyExample(DEFAULT));
+coreField.addEventListener("change", () => selectCore(Number(coreField.value)));
+roundField.addEventListener("input", renderSelection);
+applyExample(DEFAULT);
+
+new ResizeObserver(([ entry ]) => {
+  if (entry.target.isConnected && !find("diagram").hidden &&
+      diagramWidth !== entry.target.clientWidth) {
+    renderSelection();
+  }
+}).observe(find("cores"));
+</script>
+</body>
+</html>

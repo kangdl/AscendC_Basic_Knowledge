@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图4.3-1 元素去向</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p { margin-top: 7px; color: var(--c4-muted); }
+.card {
+  background: var(--c4-surface);
+  border: 1px solid var(--c4-border);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  margin-bottom: 12px;
+}
+.card:last-child { margin-bottom: 0; }
+.toolbar, .heading, .group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.heading { justify-content: space-between; margin-bottom: 10px; }
+.controls label { font-weight: 700; }
+button, input, select { font: inherit; }
+button, input[type="number"], select {
+  min-height: 36px;
+  border: 1px solid var(--c4-border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  color: var(--c4-text);
+  background: var(--c4-surface);
+}
+button { cursor: pointer; }
+button:not(:disabled):hover { border-color: var(--c4-focus); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: #1959a0; color: #fff; border-color: #1959a0; font-weight: 700; }
+button.primary:not(:disabled):hover { background: #11457e; }
+button[aria-pressed="true"], button[aria-current="true"] {
+  background: var(--c4-x-soft);
+  border-color: var(--c4-x);
+  color: var(--c4-x);
+}
+:focus-visible { outline: 2px solid var(--c4-focus); outline-offset: 2px; }
+input[type="number"] { width: 82px; }
+input[type="range"] { min-width: 72px; flex: 1 1 160px; accent-color: var(--c4-focus); }
+small, .note { color: var(--c4-muted); font-size: 13px; }
+code, .number { font-family: var(--c4-mono); font-variant-numeric: tabular-nums; }
+.math { display: inline-block; max-width: 100%; color: var(--c4-text); }
+.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; color: var(--c4-muted); font-size: 13px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; inline-size: 12px; block-size: 12px; border-radius: 3px; }
+[hidden] { display: none !important; }
+@media (max-width: 500px) {
+  .wrap { padding-block: 16px; }
+  header { margin-bottom: 12px; }
+  .figure-number { display: block; margin: 0 0 5px; }
+  body { font-size: 14px; }
+}
+.presets { margin-top: 8px; }
+.segments, .slots { display: grid; gap: 5px; }
+.segments { grid-template-columns: repeat(var(--block-columns), minmax(0, 1fr)); }
+.slots { grid-template-columns: repeat(var(--slot-columns), minmax(0, 1fr)); }
+.segment { display: grid; text-align: start; gap: 2px; padding: 8px; min-width: 0; }
+.segment strong { font-size: 13px; }
+.segment small { font: 12px/1.3 var(--c4-mono); color: inherit; overflow-wrap: anywhere; }
+.trace { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
+.facts { display: grid; grid-template-columns: .8fr .8fr 1.4fr; gap: 6px; margin-bottom: 11px; }
+.facts div { padding: 7px 8px; border-left: 2px solid var(--c4-x); background: var(--c4-rail); }
+.facts .number { display: block; font-size: 19px; font-weight: 700; color: var(--c4-x); white-space: nowrap; }
+.slot { padding: 3px 0; font-family: var(--c4-mono); }
+.formulas { display: grid; justify-items: start; gap: 5px; }
+.formulas .math { font-size: 14px; }
+.flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
+.lane { --c4-lane: var(--c4-x); --c4-lane-soft: var(--c4-x-soft); min-width: 0; }
+.lane.y { --c4-lane: var(--c4-y); --c4-lane-soft: var(--c4-y-soft); }
+.lane.z { --c4-lane: var(--c4-z); --c4-lane-soft: var(--c4-z-soft); }
+.tensor { padding: 7px 10px; border: 1px solid var(--c4-border); border-radius: 8px; background: var(--c4-rail); }
+.tensor.local { background: var(--c4-lane-soft); border-color: transparent; }
+.tensor small { color: var(--c4-lane); font-weight: 700; }
+.tensor strong {
+  display: block;
+  font: 700 clamp(15px, 2.25vw, 24px)/1.3 var(--c4-mono);
+  color: var(--c4-lane);
+  overflow-wrap: anywhere;
+}
+.transfer { position: relative; text-align: center; padding: 2px 0; color: var(--c4-warn); font-size: 12px; }
+.join { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; margin-inline: 25%; height: 15px; }
+.join::before, .join::after { content: ""; border-bottom: 2px solid var(--c4-z); }
+.join::before { border-left: 2px solid var(--c4-z); border-radius: 0 0 0 7px; }
+.join::after { border-right: 2px solid var(--c4-z); border-radius: 0 0 7px 0; }
+.result { grid-column: 1 / -1; width: min(100%, 460px); justify-self: center; }
+.result .tensor { text-align: center; }
+.result .local { border-top: 2px solid var(--c4-z); }
+.formula-card { margin-bottom: 12px; }
+@media (max-width: 710px) {
+  .trace { display: block; }
+}
+@media (max-width: 550px) {
+  .segments { grid-template-columns: repeat(var(--block-columns-mobile), minmax(0, 1fr)); }
+  .segment { padding: 5px; }
+  .segment small { font-size: 11px; }
+  .facts div { padding-inline: 5px; }
+  .facts .number { font-size: 16px; }
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1><span class="figure-number">图4.3-1</span> 元素去向</h1>
+    <p>选一个全局下标，追踪两路输入从 GM 搬入同一局部槽位，再看 Add 如何写回原下标。</p>
+  </header>
+
+  <section class="card controls" aria-label="选择元素">
+    <div class="toolbar">
+      <label for="index">全局下标 <var>i</var></label>
+      <input id="index" type="number" min="0" step="1" inputmode="numeric">
+      <input id="index-range" type="range" min="0" step="1" aria-label="全局下标滑块">
+      <button type="button" id="reset">复位</button>
+    </div>
+    <div class="group presets" id="presets" aria-label="边界示例"></div>
+  </section>
+
+  <section class="card" aria-labelledby="gm-title">
+    <div class="heading">
+      <h2 id="gm-title">GM 分段</h2>
+      <small id="gm-description"></small>
+    </div>
+    <div id="segments" class="segments" aria-label="为单个张量选择 block"></div>
+  </section>
+
+  <div class="trace">
+    <div>
+      <section class="card" aria-labelledby="ub-title">
+        <div class="heading">
+          <h2 id="ub-title">当前 block 的 UB 槽位</h2>
+          <small id="block-span"></small>
+        </div>
+        <div class="facts" aria-live="polite" aria-atomic="true">
+          <div><small>block 编号</small><output class="number" id="block"></output></div>
+          <div><small>局部槽位</small><output class="number" id="slot"></output></div>
+          <div><small>距各自 GM 基址</small><output class="number" id="offset"></output></div>
+        </div>
+        <div id="slots" class="slots" aria-label="所选槽位附近的局部槽位"></div>
+      </section>
+
+      <section class="card formula-card" aria-labelledby="rounding-title">
+        <div class="heading"><h2 id="rounding-title">索引、偏移与 FP32 舍入</h2></div>
+        <div class="formulas">
+          <span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>b</mi><mo>=</mo><mo stretchy="false">⌊</mo><mi>i</mi><mi mathvariant="normal">/</mi><mn>2048</mn><mo stretchy="false">⌋</mo><mo separator="true">,</mo><mspace width="2em"/><mi>s</mi><mo>=</mo><mi>i</mi><mtext> </mtext><mo lspace="0.22em" rspace="0.22em"><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow></mo><mtext> </mtext><mn>2048</mn></mrow><annotation encoding="application/x-tex">b=\lfloor i/2048\rfloor,\qquad s=i\bmod 2048</annotation></semantics></math></span></span>
+          <span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi mathvariant="normal">Δ</mi><mrow><mi mathvariant="normal">G</mi><mi mathvariant="normal">M</mi></mrow></msub><mo>=</mo><mn>4</mn><mi>i</mi><mtext> </mtext><mi mathvariant="normal">B</mi></mrow><annotation encoding="application/x-tex">\Delta_\mathrm{GM}=4i\,\mathrm{B}</annotation></semantics></math></span></span>
+          <span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>x</mi><mi>i</mi></msub><mo>=</mo><msub><mrow><mi mathvariant="normal">f</mi><mi mathvariant="normal">l</mi></mrow><mn>32</mn></msub><mo stretchy="false">(</mo><mi>i</mi><mo>⋅</mo><msub><mrow><mi mathvariant="normal">f</mi><mi mathvariant="normal">l</mi></mrow><mn>32</mn></msub><mo stretchy="false">(</mo><mn>0.1</mn><mo stretchy="false">)</mo><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">x_i=\mathrm{fl}_{32}(i\cdot\mathrm{fl}_{32}(0.1))</annotation></semantics></math></span></span>
+          <span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>y</mi><mi>i</mi></msub><mo>=</mo><msub><mrow><mi mathvariant="normal">f</mi><mi mathvariant="normal">l</mi></mrow><mn>32</mn></msub><mo stretchy="false">(</mo><mi>i</mi><mo>⋅</mo><msub><mrow><mi mathvariant="normal">f</mi><mi mathvariant="normal">l</mi></mrow><mn>32</mn></msub><mo stretchy="false">(</mo><mn>0.2</mn><mo stretchy="false">)</mo><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">y_i=\mathrm{fl}_{32}(i\cdot\mathrm{fl}_{32}(0.2))</annotation></semantics></math></span></span>
+          <span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>z</mi><mi>i</mi></msub><mo>=</mo><msub><mrow><mi mathvariant="normal">f</mi><mi mathvariant="normal">l</mi></mrow><mn>32</mn></msub><mo stretchy="false">(</mo><msub><mi>x</mi><mi>i</mi></msub><mo>+</mo><msub><mi>y</mi><mi>i</mi></msub><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">z_i=\mathrm{fl}_{32}(x_i+y_i)</annotation></semantics></math></span></span>
+        </div>
+        <p class="note">每次舍入取最近的 FP32 值，正中间时舍入到末位为偶数的值。</p>
+      </section>
+    </div>
+
+    <section class="card" aria-labelledby="flow-title">
+      <div class="heading"><h2 id="flow-title">元素数据流</h2></div>
+      <div class="flow">
+        <div class="lane">
+          <div class="tensor"><small id="x-gm-label"></small><strong id="x-gm"></strong></div>
+          <div class="transfer">↓ DataCopy</div>
+          <div class="tensor local"><small id="x-ub-label"></small><strong id="x-ub"></strong></div>
+        </div>
+        <div class="lane y">
+          <div class="tensor"><small id="y-gm-label"></small><strong id="y-gm"></strong></div>
+          <div class="transfer">↓ DataCopy</div>
+          <div class="tensor local"><small id="y-ub-label"></small><strong id="y-ub"></strong></div>
+        </div>
+        <div class="join" aria-hidden="true"></div>
+        <div class="lane z result">
+          <div class="tensor local"><small id="z-ub-label"></small><strong id="z-ub"></strong></div>
+          <div class="transfer">↓ DataCopy</div>
+          <div class="tensor"><small id="z-gm-label"></small><strong id="z-gm"></strong></div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <p class="note">依据 <code>add/add.asc</code>。图中聚焦单个元素，样例的每条 DataCopy 和 Add 指令处理当前 block 的整个分段。</p>
+</main>
+<script>
+'use strict';
+
+const BLOCK_COUNT = 8;
+const BLOCK_LENGTH = 2048;
+const FP32_BYTES = Float32Array.BYTES_PER_ELEMENT;
+const ELEMENT_COUNT = BLOCK_COUNT * BLOCK_LENGTH;
+const LAST_INDEX = ELEMENT_COUNT - 1;
+const INDEX_STRIDE = 1;
+const SLOT_WINDOW_LENGTH = 7;
+const SLOT_WINDOW_RADIUS = Math.floor(SLOT_WINDOW_LENGTH / 2);
+const MOBILE_BLOCK_COLUMNS = 4;
+const TRACE_SLOT = 2;
+const DEFAULT_INDEX = BLOCK_LENGTH + TRACE_SLOT;
+const X_FACTOR = Math.fround(0.1);
+const Y_FACTOR = Math.fround(0.2);
+const BOUNDARY_PRESETS = [
+    {label: '段末', index: BLOCK_LENGTH - INDEX_STRIDE},
+    {label: '下段首', index: BLOCK_LENGTH},
+    {label: '跟踪示例', index: DEFAULT_INDEX},
+];
+const TENSORS = [
+    {key: 'x', gm: 'xGm', ub: 'xLocal', prefix: 'UB'},
+    {key: 'y', gm: 'yGm', ub: 'yLocal', prefix: 'UB'},
+    {key: 'z', gm: 'zGm', ub: 'zLocal', prefix: 'Add → UB'},
+];
+
+const find = id => document.getElementById(id);
+const indexField = find('index');
+const indexRange = find('index-range');
+const segments = find('segments');
+const slots = find('slots');
+const presets = find('presets');
+let currentIndex = DEFAULT_INDEX;
+
+function makeButton(parent, text, className)
+{
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = text;
+    parent.append(button);
+    return button;
+}
+
+function showTensor(tensor, blockOffset, slot, value)
+{
+    const {key, gm, ub, prefix} = tensor;
+    find(key + '-gm-label').textContent = 'GM · ' + gm + '[' + slot + '] · 全局 ' + currentIndex;
+    find(key + '-gm-label').title = 'GM 分段距该张量基址 ' + blockOffset + ' B';
+    find(key + '-ub-label').textContent = prefix + ' · ' + ub + '[' + slot + ']';
+    find(key + '-gm').textContent = value;
+    find(key + '-ub').textContent = value;
+}
+
+function render(index)
+{
+    currentIndex = index;
+    indexField.value = index;
+    indexRange.value = index;
+
+    const block = Math.floor(index / BLOCK_LENGTH);
+    const start = block * BLOCK_LENGTH;
+    const slot = index - start;
+    const windowStart = Math.max(0, Math.min(slot - SLOT_WINDOW_RADIUS, BLOCK_LENGTH - SLOT_WINDOW_LENGTH));
+    find('block').textContent = block;
+    find('slot').textContent = slot;
+    find('offset').textContent = index * FP32_BYTES + ' B';
+    find('block-span').textContent = '全局 ' + start + '–' + (start + BLOCK_LENGTH - INDEX_STRIDE);
+
+    segmentButtons.forEach((button, position) => {
+        button.setAttribute('aria-pressed', position === block);
+    });
+    slotButtons.forEach((button, position) => {
+        const localIndex = windowStart + position;
+        button.textContent = localIndex;
+        button.setAttribute('aria-label', '槽位 ' + localIndex);
+        button.setAttribute('aria-pressed', localIndex === slot);
+        button.dataset.index = start + localIndex;
+    });
+    presetButtons.forEach((button, position) => {
+        button.setAttribute('aria-pressed', BOUNDARY_PRESETS[position].index === index);
+    });
+
+    const x = Math.fround(index * X_FACTOR);
+    const y = Math.fround(index * Y_FACTOR);
+    const z = Math.fround(x + y);
+    const values = [x, y, z];
+    TENSORS.forEach((tensor, position) => showTensor(tensor, start * FP32_BYTES, slot, values[position]));
+}
+
+indexField.max = indexRange.max = LAST_INDEX;
+segments.style.setProperty('--block-columns', BLOCK_COUNT);
+segments.style.setProperty('--block-columns-mobile', MOBILE_BLOCK_COLUMNS);
+slots.style.setProperty('--slot-columns', SLOT_WINDOW_LENGTH);
+find('gm-description').textContent = '每个张量 ' + ELEMENT_COUNT + ' 个 FP32 · 每段 ' + BLOCK_LENGTH + ' 个';
+
+const segmentButtons = Array.from({length: BLOCK_COUNT}, (_, block) => {
+    const start = block * BLOCK_LENGTH;
+    const end = start + BLOCK_LENGTH - INDEX_STRIDE;
+    const button = makeButton(segments, '', 'segment');
+    const label = document.createElement('strong');
+    const span = document.createElement('small');
+    label.textContent = 'block ' + block;
+    span.textContent = '[' + start + '–' + end + ']';
+    button.append(label, span);
+    button.addEventListener('click', () => render(start));
+    return button;
+});
+const slotButtons = Array.from({length: SLOT_WINDOW_LENGTH}, () => {
+    const button = makeButton(slots, '', 'slot');
+    button.addEventListener('click', () => render(Number(button.dataset.index)));
+    return button;
+});
+const presetButtons = BOUNDARY_PRESETS.map(({label, index}) => {
+    const button = makeButton(presets, label + ' · ' + index, 'preset');
+    button.addEventListener('click', () => render(index));
+    return button;
+});
+
+indexRange.addEventListener('input', () => render(indexRange.valueAsNumber));
+indexField.addEventListener('input', () => {
+    if (indexField.validity.valid && Number.isInteger(indexField.valueAsNumber)) {
+        render(indexField.valueAsNumber);
+    }
+});
+indexField.addEventListener('change', () => {
+    const value = indexField.valueAsNumber;
+    render(Number.isFinite(value) ? Math.max(0, Math.min(LAST_INDEX, Math.round(value))) : currentIndex);
+});
+find('reset').addEventListener('click', () => render(DEFAULT_INDEX));
+render(DEFAULT_INDEX);
+</script>
+</body>
+</html>

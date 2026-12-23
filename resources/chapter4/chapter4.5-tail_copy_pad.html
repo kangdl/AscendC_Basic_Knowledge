@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图4.5-1 尾块边界</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-invalid: #63408e;
+  --c4-invalid-soft: #f3ebfb;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p { margin-top: 7px; color: var(--c4-muted); }
+.card {
+  background: var(--c4-surface);
+  border: 1px solid var(--c4-border);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  margin-bottom: 12px;
+}
+.card:last-child { margin-bottom: 0; }
+.toolbar, .heading, .group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.heading { justify-content: space-between; margin-bottom: 10px; }
+.controls label { font-weight: 700; }
+button, input, select { font: inherit; }
+button, input[type="number"], select {
+  min-height: 36px;
+  border: 1px solid var(--c4-border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  color: var(--c4-text);
+  background: var(--c4-surface);
+}
+button { cursor: pointer; }
+button:not(:disabled):hover { border-color: var(--c4-focus); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: #1959a0; color: #fff; border-color: #1959a0; font-weight: 700; }
+button.primary:not(:disabled):hover { background: #11457e; }
+button[aria-pressed="true"], button[aria-current="true"] {
+  background: var(--c4-x-soft);
+  border-color: var(--c4-x);
+  color: var(--c4-x);
+}
+:focus-visible { outline: 2px solid var(--c4-focus); outline-offset: 2px; }
+input[type="number"] { width: 82px; }
+input[type="range"] { min-width: 72px; flex: 1 1 160px; accent-color: var(--c4-focus); }
+small, .note { color: var(--c4-muted); font-size: 13px; }
+code, .number { font-family: var(--c4-mono); font-variant-numeric: tabular-nums; }
+.math { display: inline-block; max-width: 100%; color: var(--c4-text); }
+.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; color: var(--c4-muted); font-size: 13px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; inline-size: 12px; block-size: 12px; border-radius: 3px; }
+[hidden] { display: none !important; }
+@media (max-width: 500px) {
+  .wrap { padding-block: 16px; }
+  header { margin-bottom: 12px; }
+  .figure-number { display: block; margin: 0 0 5px; }
+  body { font-size: 14px; }
+}
+.controls .toolbar + .toolbar { margin-top: 9px; }
+.controls .mode-buttons { padding-top: 9px; border-top: 1px solid var(--c4-border); }
+.segments { display: grid; grid-template-columns: repeat(var(--segment-columns), minmax(0, 1fr)); gap: 6px; }
+.segment { text-align: start; padding: 5px 8px; }
+.segment strong, .segment small { display: block; color: inherit; }
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+.summary div { padding: 6px 9px; background: var(--c4-rail); border-radius: 6px; }
+.summary strong { display: block; font: 700 18px var(--c4-mono); color: var(--c4-x); }
+.summary div:last-child strong { color: var(--c4-z); }
+.formulas { display: flex; flex-wrap: wrap; gap: 4px 15px; font-size: 14px; margin-top: 8px; }
+.diagram {
+  --c4-label-width: 61px; --c4-cell-gap: 4px;
+  margin-top: 9px; display: grid; gap: 4px;
+}
+.cell-row {
+  display: grid; grid-template-columns: var(--c4-label-width) repeat(var(--cell-columns), minmax(0, 1fr));
+  gap: var(--c4-cell-gap); align-items: center;
+}
+.row-label { color: var(--c4-muted); font-weight: 700; font-size: 12px; line-height: 1.15; }
+.cell {
+  display: grid; place-items: center; min-width: 0; height: 28px; font: 700 13px var(--c4-mono);
+  border-radius: 4px; border: 1px solid transparent; color: var(--c4-muted);
+}
+.axis .cell { height: 19px; background: none; color: var(--c4-muted); }
+.cell.boundary { box-shadow: -2px 0 0 var(--c4-muted); }
+.cell.read { background: var(--c4-x-soft); color: var(--c4-x); }
+.cell.read-y { background: var(--c4-y-soft); color: var(--c4-y); }
+.cell.computed, .cell.written { background: var(--c4-z-soft); color: var(--c4-z); }
+.cell.pad { border-color: #c79556; background: var(--c4-warn-soft); color: var(--c4-warn); }
+.cell.missing { background: var(--c4-rail); border-color: var(--c4-border); }
+.cell.outside { color: var(--c4-muted); border: 1px dashed var(--c4-border); }
+.axis .cell.outside { border-color: transparent; }
+.cell.invalid, .key-invalid { color: var(--c4-invalid); border: 1px solid var(--c4-invalid); background: var(--c4-invalid-soft); }
+.cell.bad, .key-bad { color: var(--c4-bad); border: 1px dashed var(--c4-bad); background: var(--c4-bad-soft); }
+.cell.guard { border: 1px dashed var(--c4-muted); }
+.move {
+  margin-inline-start: calc(var(--c4-label-width) + var(--c4-cell-gap));
+  padding: 2px 6px; border-left: 2px solid #be8654; font-size: 13px; color: var(--c4-warn);
+}
+.move.compute { color: var(--c4-z); border-color: var(--c4-z); }
+.legend { margin-top: 10px; }
+.key-read { background: var(--c4-x-soft); border: 1px solid var(--c4-x); }
+.key-valid { background: var(--c4-z-soft); border: 1px solid var(--c4-z); }
+.key-pad { background: var(--c4-warn-soft); border: 1px solid var(--c4-warn); }
+.key-outside { border: 1px dashed var(--c4-muted); }
+.legend .key-invalid, .legend .key-bad { display: inline-grid; place-items: center; font: 700 11px/1 var(--c4-mono); }
+.result {
+  margin-top: 10px; padding: 7px 9px; border-left: 3px solid var(--c4-z); border-radius: 0 7px 7px 0;
+  background: var(--c4-z-soft); color: var(--c4-z);
+}
+.result[data-tone="warn"] { border-color: var(--c4-warn); background: var(--c4-warn-soft); color: var(--c4-warn); }
+.result[data-tone="bad"] { border-color: var(--c4-bad); background: var(--c4-bad-soft); color: var(--c4-bad); }
+@media (max-width: 560px) {
+  .segments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .diagram { --c4-label-width: 37px; --c4-cell-gap: 2px; }
+  .cell { font-size: 10px; height: 24px; border-radius: 3px; }
+  .row-label { font-size: 11px; }
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1><span class="figure-number">图4.5-1</span> 尾块边界</h1>
+    <p>改变长度 <var>N</var>，在单核分段推演中比较两路输入的搬入、Add 和输出写回。</p>
+  </header>
+
+  <section class="card controls" aria-label="选择长度和搬运方式">
+    <div class="toolbar">
+      <label for="length">元素总数 <var>N</var></label>
+      <input id="length" type="number" min="0" step="1" inputmode="numeric">
+      <input id="length-range" type="range" min="0" step="1" aria-label="元素总数滑块">
+      <button type="button" id="reset">复位</button>
+    </div>
+    <div class="toolbar" id="presets" aria-label="边界示例"></div>
+    <div class="toolbar mode-buttons" id="modes" aria-label="搬运方式"></div>
+  </section>
+
+  <section class="card" aria-labelledby="segment-title">
+    <div class="heading"><h2 id="segment-title">分段与有效区</h2><small id="segment-spec"></small></div>
+    <div id="segments" class="segments" aria-label="选择要查看的分段"></div>
+    <p id="no-segments" class="note" hidden>空数组，无需进入任何分段。</p>
+    <div class="formulas">
+      <span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">t</mi></mrow><mo>&lt;</mo><mi>N</mi></mrow><annotation encoding="application/x-tex">\mathrm{start}&lt;N</annotation></semantics></math></span></span>
+      <span class="math"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">v</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">d</mi></mrow><mo>=</mo><mi>min</mi><mo>⁡</mo><mo stretchy="false">(</mo><mn>16</mn><mo separator="true">,</mo><mi>N</mi><mo>−</mo><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">t</mi></mrow><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">\mathrm{valid}=\min(16,N-\mathrm{start})</annotation></semantics></math></span></span>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="path-title">
+    <div class="heading">
+      <h2 id="path-title">选中分段的数据路径</h2>
+      <span id="segment-status" class="number"></span>
+    </div>
+    <div class="summary" aria-label="分段搬运和计算量">
+      <div><small id="read-label">X / Y 各读</small><strong id="read-bytes"></strong></div>
+      <div><small>X / Y 各右补</small><strong id="pad-count"></strong></div>
+      <div><small>Add 请求</small><strong id="add-count"></strong></div>
+      <div><small id="write-label">Z 写回</small><strong id="write-bytes"></strong></div>
+    </div>
+
+    <div class="formulas" id="mode-formulas">
+      <span class="math" id="down-formula"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>32</mn><mo stretchy="false">⌊</mo><mo stretchy="false">(</mo><mn>4</mn><mtext> </mtext><mrow><mi mathvariant="normal">v</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">d</mi></mrow><mo stretchy="false">)</mo><mi mathvariant="normal">/</mi><mn>32</mn><mo stretchy="false">⌋</mo><mtext>  </mtext><mi mathvariant="normal">B</mi></mrow><annotation encoding="application/x-tex">B=32\lfloor (4\,\mathrm{valid})/32\rfloor\;\mathrm{B}</annotation></semantics></math></span></span>
+      <span class="math" id="up-formula"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>32</mn><mo stretchy="false">⌈</mo><mo stretchy="false">(</mo><mn>4</mn><mtext> </mtext><mrow><mi mathvariant="normal">v</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">d</mi></mrow><mo stretchy="false">)</mo><mi mathvariant="normal">/</mi><mn>32</mn><mo stretchy="false">⌉</mo><mtext>  </mtext><mi mathvariant="normal">B</mi></mrow><annotation encoding="application/x-tex">B=32\lceil (4\,\mathrm{valid})/32\rceil\;\mathrm{B}</annotation></semantics></math></span></span>
+      <span class="math" id="pad-formula"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">b</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">c</mi><mi mathvariant="normal">k</mi><mi mathvariant="normal">L</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">n</mi></mrow><mo>=</mo><mn>4</mn><mtext> </mtext><mrow><mi mathvariant="normal">v</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">d</mi></mrow><mtext>  </mtext><mi mathvariant="normal">B</mi></mrow><annotation encoding="application/x-tex">\mathrm{blockLen}=4\,\mathrm{valid}\;\mathrm{B}</annotation></semantics></math></span></span>
+      <span class="math" id="padding-formula"><span class="katex"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">g</mi><mi mathvariant="normal">h</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">P</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">g</mi></mrow><mo>=</mo><mn>8</mn><mo stretchy="false">⌈</mo><mrow><mi mathvariant="normal">v</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">d</mi></mrow><mi mathvariant="normal">/</mi><mn>8</mn><mo stretchy="false">⌉</mo><mo>−</mo><mrow><mi mathvariant="normal">v</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">d</mi></mrow></mrow><annotation encoding="application/x-tex">\mathrm{rightPadding}=8\lceil\mathrm{valid}/8\rceil-\mathrm{valid}</annotation></semantics></math></span></span>
+    </div>
+
+    <figure id="diagram" class="diagram" aria-label="两路输入、局部计算和输出边界">
+      <div id="axis" class="cell-row axis"></div>
+      <div id="gm-x" class="cell-row"></div>
+      <div id="gm-y" class="cell-row"></div>
+      <p id="copy-in" class="move"></p>
+      <div id="ub-x" class="cell-row"></div>
+      <div id="ub-y" class="cell-row"></div>
+      <p id="add" class="move compute"></p>
+      <div id="ub-z" class="cell-row"></div>
+      <p id="copy-out" class="move"></p>
+      <div id="gm-z" class="cell-row"></div>
+    </figure>
+    <div class="legend" id="legend">
+      <span><i class="key-read"></i>有效输入</span>
+      <span><i class="key-valid"></i>有效结果</span>
+      <span><i class="key-pad"></i>UB 补零</span>
+      <span><i class="key-outside"></i>GM 有效区之外</span>
+      <span><i id="invalid-key" class="key-invalid" aria-hidden="true"></i>无效数据（缺输入或越界读）</span>
+      <span><i id="out-of-bounds-key" class="key-bad" aria-hidden="true"></i>GM 越界请求</span>
+    </div>
+    <p class="result" id="result" role="status"></p>
+  </section>
+
+  <p class="note">搬运规则依据连续 DataCopy 与双向 DataCopyPad 文档。补齐方式参考 <code>data_copy_pad.asc</code> 场景 2，有效长度搬运对每段的有效元素做 Add，并按有效字节数回写。</p>
+</main>
+<script>
+'use strict';
+
+const SEGMENT_LENGTH = 16;
+const ALIGNMENT_BYTES = 32;
+const FP32_BYTES = Float32Array.BYTES_PER_ELEMENT;
+const ALIGNMENT_ELEMENTS = ALIGNMENT_BYTES / FP32_BYTES;
+const MAX_SEGMENTS = 4;
+const MAX_LENGTH = MAX_SEGMENTS * SEGMENT_LENGTH;
+const DEFAULT_LENGTH = 19;
+const DOWN = 'down';
+const UP = 'up';
+const PAD = 'pad';
+const COPY_API = 'DataCopy';
+const PAD_COPY_API = 'DataCopyPad';
+const MODES = [
+    {id: DOWN, label: '连续搬运'},
+    {id: UP, label: '强行向上取整'},
+    {id: PAD, label: '有效长度搬运'},
+];
+const PRESETS = [
+    {length: 0, label: '空数组'},
+    {length: SEGMENT_LENGTH, label: '整段'},
+    {length: DEFAULT_LENGTH, label: '非对齐尾段'},
+    {length: SEGMENT_LENGTH + ALIGNMENT_ELEMENTS, label: '短而对齐'},
+];
+const INVALID_MARK = {
+    kind: 'invalid',
+    symbol: '×'
+};
+const OUT_OF_BOUNDS_MARK = {
+    kind: 'bad',
+    symbol: '!'
+};
+const CELL = {
+    index: {kind: 'index', symbol: '', label: '有效下标'},
+    outside: {kind: 'outside', symbol: '∅', label: 'GM 有效区之外'},
+    read: {kind: 'read', symbol: '●', label: '读取 X'},
+    readY: {kind: 'read-y', symbol: '●', label: '读取 Y'},
+    missing: {kind: 'missing', symbol: '·', label: '未搬运或未写入'},
+    idle: {kind: 'outside', symbol: '·', label: '未使用的 UB 槽位'},
+    pad: {kind: 'pad', symbol: '0', label: '补零'},
+    invalidInput: {...INVALID_MARK, label: '源位置越出 GM 有效区，UB 输入无有效值'},
+    missingInputResult: {...INVALID_MARK, label: '搬运截短，Add 缺少输入，结果无效'},
+    outOfBoundsInputResult: {...INVALID_MARK, label: 'Add 输入来自 GM 越界读请求，结果无效'},
+    badRead: {...OUT_OF_BOUNDS_MARK, label: '向 GM 有效区之外请求读取'},
+    badWrite: {...OUT_OF_BOUNDS_MARK, label: '向 GM 有效区之外请求写回，触及哨兵'},
+    computed: {kind: 'computed', symbol: '●', label: 'Add 得到有效结果'},
+    written: {kind: 'written', symbol: '✓', label: '写回有效结果'},
+    guard: {kind: 'guard', symbol: '◇', label: '哨兵未改动'},
+};
+
+const find = id => document.getElementById(id);
+const input = find('length');
+const range = find('length-range');
+const segments = find('segments');
+let length = DEFAULT_LENGTH;
+let selection = 0;
+let mode = PAD;
+
+function makeButton(parent, label)
+{
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    parent.append(button);
+    return button;
+}
+
+function makeRow(id, label, start, valid, cellCount, getState, showIndex = false)
+{
+    const row = find(id);
+    const heading = document.createElement('span');
+    heading.className = 'row-label';
+    heading.textContent = label;
+    const cells = Array.from({length: cellCount}, (_, index) => {
+        const state = getState(index);
+        const cell = document.createElement('span');
+        cell.classList.add('cell', state.kind);
+        cell.classList.toggle('boundary', index === valid && showIndex);
+        cell.textContent = showIndex ? start + index : state.symbol;
+        cell.title = (showIndex ? '全局下标 ' : '全局对应位置 ') + (start + index) + ' · ' + state.label;
+        cell.setAttribute('aria-label', cell.title);
+        return cell;
+    });
+    row.replaceChildren(heading, ...cells);
+}
+
+function transferFor(valid)
+{
+    const alignedDown = Math.floor(valid / ALIGNMENT_ELEMENTS) * ALIGNMENT_ELEMENTS;
+    const alignedUp = Math.ceil(valid / ALIGNMENT_ELEMENTS) * ALIGNMENT_ELEMENTS;
+    const readWriteCount = mode === DOWN ? alignedDown : mode === UP ? alignedUp : valid;
+    const padCount = mode === PAD ? alignedUp - valid : 0;
+    const addCount = mode === UP ? alignedUp : valid;
+    return {readWriteCount, padCount, addCount, alignedUp};
+}
+
+function paintPath(start, valid)
+{
+    const {readWriteCount, padCount, addCount, alignedUp} = transferFor(valid);
+    const goodCount = Math.min(valid, readWriteCount);
+    const missingCount = valid - goodCount;
+    const extraCount = readWriteCount - goodCount;
+    const bytes = readWriteCount * FP32_BYTES;
+    const api = mode === PAD ? PAD_COPY_API : COPY_API;
+    find('segment-status').textContent = valid ? 'start ' + start + ' · valid ' + valid : '无分段';
+    find('read-label').textContent = extraCount ? 'X / Y 各读请求' : 'X / Y 各读';
+    find('write-label').textContent = extraCount ? 'Z 写回请求' : 'Z 写回';
+    find('read-bytes').textContent = bytes + ' B';
+    find('pad-count').textContent = padCount + ' 个';
+    find('add-count').textContent = addCount + ' 个';
+    find('write-bytes').textContent = bytes + ' B';
+    find('mode-formulas').hidden = valid === 0;
+    find('down-formula').hidden = mode !== DOWN;
+    find('up-formula').hidden = mode !== UP;
+    find('pad-formula').hidden = find('padding-formula').hidden = mode !== PAD;
+    find('diagram').hidden = find('legend').hidden = valid === 0;
+
+    const result = find('result');
+    result.dataset.tone = extraCount ? 'bad' : missingCount ? 'warn' : 'good';
+    if (valid === 0) {
+        result.textContent = '空数组。没有搬入、Add 或写回，哨兵不变。';
+        return;
+    }
+    if (extraCount) {
+        result.textContent = '每路输入各有 ' + extraCount + ' 个越界读请求，对应的 Add 结果无效。写回请求覆盖 ' +
+                             valid + ' 个有效位置，还越界触及 ' + extraCount + ' 个哨兵。';
+    } else if (missingCount) {
+        result.textContent = '每路输入都少搬 ' + missingCount + ' 个，对应的 Add 结果因缺少输入而无效。' +
+                             '写回也少 ' + missingCount + ' 个，GM 越界请求为 0，哨兵不变。';
+    } else {
+        result.textContent = '本段 ' + valid + ' 个有效结果全部写回，哨兵不变。';
+    }
+
+    const gmInput = (index, readCell) => {
+        if (index >= valid) {
+            return index < readWriteCount ? CELL.badRead : CELL.outside;
+        }
+        return index < readWriteCount ? readCell : CELL.missing;
+    };
+    const ubInput = (index, readCell) => {
+        if (index < goodCount) {
+            return readCell;
+        }
+        if (index < readWriteCount) {
+            return CELL.invalidInput;
+        }
+        if (index >= valid) {
+            return index < valid + padCount ? CELL.pad : CELL.idle;
+        }
+        return CELL.missing;
+    };
+    const ubOutput = index => {
+        if (index < goodCount) {
+            return CELL.computed;
+        }
+        if (index >= addCount) {
+            return CELL.idle;
+        }
+        return index < valid ? CELL.missingInputResult : CELL.outOfBoundsInputResult;
+    };
+    const gmOutput = index => {
+        if (index >= valid) {
+            return index < readWriteCount ? CELL.badWrite : CELL.guard;
+        }
+        return index < goodCount ? CELL.written : CELL.missing;
+    };
+
+    find('diagram').style.setProperty('--cell-columns', alignedUp);
+    makeRow('axis', '下标', start, valid, alignedUp, index => index < valid ? CELL.index : CELL.outside, true);
+    makeRow('gm-x', 'GM X', start, valid, alignedUp, index => gmInput(index, CELL.read));
+    makeRow('gm-y', 'GM Y', start, valid, alignedUp, index => gmInput(index, CELL.readY));
+    makeRow('ub-x', 'UB X', start, valid, alignedUp, index => ubInput(index, CELL.read));
+    makeRow('ub-y', 'UB Y', start, valid, alignedUp, index => ubInput(index, CELL.readY));
+    makeRow('ub-z', 'UB Z', start, valid, alignedUp, ubOutput);
+    makeRow('gm-z', 'GM Z', start, valid, alignedUp, gmOutput);
+
+    const validBytes = goodCount * FP32_BYTES;
+    find('copy-in').textContent = '↓ ' + api + ' 搬入 X 和 Y · 各 ' + (extraCount ? '请求 ' : '') + bytes + ' B' +
+                                  (padCount ? ' · UB 各右补 ' + padCount + ' 个' : '');
+    find('add').textContent = '↓ Add 请求 ' + addCount + ' 个 · 两路有效数据配对 ' + goodCount + ' 个';
+    find('copy-out').textContent = '↓ ' + api + ' 写回 Z · 有效区 ' + validBytes + ' B' +
+                                   (extraCount ? ' · 越界请求 ' + extraCount * FP32_BYTES + ' B' : '');
+}
+
+function render()
+{
+    input.value = range.value = length;
+    const segmentCount = Math.ceil(length / SEGMENT_LENGTH);
+    find('no-segments').hidden = segmentCount > 0;
+    segmentButtons.forEach((button, segment) => {
+        const start = segment * SEGMENT_LENGTH;
+        const valid = Math.min(SEGMENT_LENGTH, length - start);
+        button.hidden = start >= length;
+        button.firstElementChild.textContent = '分段 ' + segment;
+        button.lastElementChild.textContent = '全局 ' + start + '–' + (start + valid - 1);
+        button.setAttribute('aria-pressed', segment === selection && start < length);
+    });
+    modeButtons.forEach((button, index) => {
+        button.setAttribute('aria-pressed', MODES[index].id === mode);
+    });
+    presetButtons.forEach((button, index) => {
+        button.setAttribute('aria-pressed', PRESETS[index].length === length);
+    });
+    const start = selection * SEGMENT_LENGTH;
+    const valid = start < length ? Math.min(SEGMENT_LENGTH, length - start) : 0;
+    paintPath(start, valid);
+}
+
+function setLength(value)
+{
+    length = value;
+    selection = Math.max(0, Math.ceil(length / SEGMENT_LENGTH) - 1);
+    render();
+}
+
+input.max = range.max = MAX_LENGTH;
+find('invalid-key').textContent = INVALID_MARK.symbol;
+find('out-of-bounds-key').textContent = OUT_OF_BOUNDS_MARK.symbol;
+segments.style.setProperty('--segment-columns', MAX_SEGMENTS);
+find('segment-spec').textContent = '每段 ' + SEGMENT_LENGTH + ' 个 FP32 · 连续搬运按 ' + ALIGNMENT_BYTES + ' B 对齐';
+
+const segmentButtons = Array.from({length: MAX_SEGMENTS}, (_, index) => {
+    const button = makeButton(segments, '');
+    button.className = 'segment';
+    button.append(document.createElement('strong'), document.createElement('small'));
+    button.addEventListener('click', () => {
+        selection = index;
+        render();
+    });
+    return button;
+});
+const presetButtons = PRESETS.map(({length: preset, label}) => {
+    const button = makeButton(find('presets'), label + ' · ' + preset);
+    button.addEventListener('click', () => setLength(preset));
+    return button;
+});
+const modeButtons = MODES.map(({id, label}) => {
+    const button = makeButton(find('modes'), label);
+    button.addEventListener('click', () => {
+        mode = id;
+        render();
+    });
+    return button;
+});
+range.addEventListener('input', () => setLength(range.valueAsNumber));
+input.addEventListener('input', () => {
+    if (input.validity.valid && Number.isInteger(input.valueAsNumber)) {
+        setLength(input.valueAsNumber);
+    }
+});
+input.addEventListener('change', () => {
+    const value = input.valueAsNumber;
+    const next = Number.isFinite(value) ? Math.max(0, Math.min(MAX_LENGTH, Math.round(value))) : length;
+    if (next !== length) {
+        setLength(next);
+    } else {
+        input.value = length;
+    }
+});
+find('reset').addEventListener('click', () => {
+    mode = PAD;
+    setLength(DEFAULT_LENGTH);
+});
+setLength(DEFAULT_LENGTH);
+</script>
+</body>
+</html>

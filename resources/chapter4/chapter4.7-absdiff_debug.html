@@ -1,0 +1,782 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图4.7-1 绝对差与首错定位</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #f3f0e8;
+  --panel: #fdfbf6;
+  --ink: #292820;
+  --muted: #625f55;
+  --rule: #dfdacf;
+  --teal: #086458;
+  --mint: #e0f2eb;
+  --blue: #205d99;
+  --sky: #e5f0fa;
+  --orange: #9b400a;
+  --peach: #ffead6;
+  --mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --paper: var(--surface-muted, #f3f0e8);
+  --panel: var(--surface, #fdfbf6);
+  --ink: var(--text, #292820);
+  --muted: var(--text-muted, #625f55);
+  --rule: var(--border, #dfdacf);
+  --mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+[hidden], :root[data-embedded] h1 { display: none !important; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--paper);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+main { width: min(100%, 1100px); margin: auto; padding: clamp(12px, 2.6vw, 26px); }
+:root[data-embedded] main { padding: 12px; }
+h1, h2, p, figure, dl, dd { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.3; margin-bottom: 7px; }
+h1 span { font: 700 .65em var(--mono); color: var(--teal); margin-right: .6em; white-space: nowrap; }
+h2 { font-size: 16px; }
+code, input, dd, .numeric { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+code { overflow-wrap: anywhere; }
+header, .note { color: var(--muted); }
+header h1 { color: var(--ink); }
+.note { font-size: 13px; }
+.formula { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.formula math { color: var(--ink); font-size: 18px; }
+#rule { margin-top: 5px; }
+.sheet {
+  margin-top: 12px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: clamp(10px, 2vw, 20px);
+}
+.row { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.spread { justify-content: space-between; }
+.controls { margin-bottom: 9px; }
+.controls strong, .controls label { font-size: 14px; }
+button, input {
+  color: inherit;
+  font-size: inherit;
+  min-width: 0;
+  min-height: 35px;
+  border-radius: 7px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  padding: 4px 10px;
+}
+button { font-family: inherit; line-height: 1.4; cursor: pointer; }
+button:not(:disabled):hover, input:hover { border-color: var(--teal); }
+button:disabled { color: var(--muted); opacity: .65; cursor: default; }
+button[aria-pressed="true"], #jump:not(:disabled) { color: white; background: var(--teal); border-color: var(--teal); }
+#fault button[aria-pressed="true"].injected { background: var(--orange); border-color: var(--orange); }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+#reset { margin-left: auto; }
+#editor { margin-block: 12px; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; }
+th, td { padding: 3px; }
+tr:first-child th:first-child { width: 15%; }
+th { font-size: 14px; }
+td { font-family: var(--mono); }
+td input { color: var(--teal); background: var(--mint); width: 100%; text-align: center; font-weight: 600; padding: 4px 0; }
+td input::-webkit-inner-spin-button { appearance: none; }
+td input[type=number] { appearance: textfield; }
+#points button { width: 100%; min-height: 30px; padding: 2px; }
+#absolute { color: var(--blue); background: var(--sky); font-weight: 700; }
+input[aria-invalid="true"] { border-color: var(--orange); background: var(--peach); }
+.error { margin-top: 6px; color: var(--orange); font-weight: 600; }
+.summary {
+  margin: 12px 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--teal);
+  background: var(--mint);
+}
+#jump { font-size: 14px; }
+.legend { gap: 6px 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 13px; height: 13px; border-radius: 2px; }
+.passed { background: var(--blue); }
+.padding {
+  background-color: var(--paper);
+  background-image: repeating-linear-gradient(-45deg, transparent 0 3px, #88837455 3px 5px);
+}
+.mismatch { background-color: var(--orange); }
+.pointer { border: 2px solid var(--ink); }
+#cores { display: grid; gap: 6px; margin-block: 7px 12px; }
+.core { padding: 6px; font-size: 13px; }
+.core[aria-current="true"] { border-color: var(--teal); box-shadow: inset 0 0 0 1px var(--teal); }
+.strip { display: flex; gap: 1px; margin-top: 6px; }
+.strip i { flex: 1; position: relative; height: 19px; }
+.strip i.mark::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  width: max(100%, 4px);
+  height: 100%;
+  transform: translateX(-50%);
+  border: 2px solid var(--ink);
+  box-shadow: 0 0 0 1px var(--panel);
+  z-index: 1;
+}
+.observe { border-top: 1px solid var(--rule); padding: 12px 0; }
+#index { width: 76px; }
+#index-range { flex: 1 1 150px; min-width: 80px; accent-color: var(--teal); padding: 0; cursor: pointer; }
+#place { color: var(--teal); }
+#slots { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 4px; margin: 8px 0; }
+.slot { font: 700 14px/1.25 var(--mono); background-color: var(--sky); color: var(--blue); padding: 5px 0; }
+.slot.padding { background-color: var(--paper); color: var(--ink); }
+.slot span { display: block; font: 12px/1.4 var(--font-sans, "Microsoft YaHei", sans-serif); }
+.slot[aria-current="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.flow { display: grid; gap: 2px; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 10px 0; }
+.flow div { text-align: center; padding: 9px 2px; background: var(--paper); }
+.flow .source { background: var(--mint); color: var(--teal); }
+.flow .result { background: var(--sky); color: var(--blue); }
+.summary.failed, .flow .failed, .slot.failed { color: var(--orange); background-color: var(--peach); }
+.flow .failed { box-shadow: inset 0 -3px var(--orange); }
+dt { font-size: 13px; }
+dd { font-size: clamp(14px, 1.75vw, 19px); font-weight: 700; overflow-wrap: anywhere; }
+#equation { display: block; margin-top: 6px; }
+#verdict { font-weight: 700; color: var(--blue); }
+#verdict.failed { color: var(--orange); }
+#diagnosis { border-left: 3px solid var(--teal); padding-left: 10px; margin-top: 8px; }
+#diagnosis.failed { border-color: var(--orange); }
+footer { margin-top: 9px; }
+@media (max-width: 870px) {
+  .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  dd { font-size: 16px; }
+}
+@media (max-width: 700px) {
+  #cores { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  #slots { grid-template-columns: repeat(var(--narrow-columns), minmax(0, 1fr)); }
+}
+@media (max-width: 510px) {
+  h1 span { display: block; margin-bottom: 4px; }
+  body { font-size: 14px; }
+  button { padding-inline: 7px; }
+  .controls, .row { gap: 5px; }
+  .controls strong { width: 100%; }
+  #fault { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #fault button { padding-inline: 2px; }
+  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #index-range { flex-basis: 100%; min-height: 26px; }
+  #slots { gap: 2px; }
+  .slot { font-size: 13px; }
+  th, td { padding: 2px; }
+  th { font-size: 12px; }
+  .core { font-size: 12px; padding: 6px 2px; }
+  .summary { padding: 8px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span>图4.7-1</span> 绝对差与首错定位</h1>
+    <p>选一种故障，点“跳到首错”追踪读写。也可以选温度或混合符号，改一对输入看差值。图中为浏览器 FP32 模拟。</p>
+  </header>
+  <div class="sheet">
+    <section aria-label="实验设置">
+      <div class="row controls">
+        <strong id="data-label">数据</strong>
+        <div class="row" id="presets" role="group" aria-labelledby="data-label"></div>
+        <button id="reset" type="button">复位</button>
+      </div>
+      <div class="row controls" id="fault-row">
+        <strong id="fault-label">故障</strong>
+        <div class="row" id="fault" role="group" aria-labelledby="fault-label"></div>
+        <span class="note" id="target"></span>
+      </div>
+      <p class="note"><code id="config"></code></p>
+      <p class="row note" id="rule">
+        <span class="formula">有效位期望
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <semantics>
+              <mrow>
+                <mi>t</mi><mo>=</mo>
+                <mfrac>
+                  <mrow><mi>i</mi><mo>+</mo><mn id="term-offset"></mn></mrow>
+                  <mn id="denominator"></mn>
+                </mfrac>
+              </mrow>
+              <annotation encoding="application/x-tex" id="term-tex"></annotation>
+            </semantics>
+          </math>
+        </span>
+        <code id="input-rule"></code>
+      </p>
+      <div id="editor" hidden>
+        <p class="note" id="edit-hint"></p>
+        <table aria-label="四项输入与计算结果">
+          <thead><tr id="points"><th scope="row">i</th></tr></thead>
+          <tbody>
+            <tr id="x-row"><th scope="row">x</th></tr>
+            <tr id="y-row"><th scope="row">y</th></tr>
+            <tr id="difference"><th scope="row">Sub</th></tr>
+            <tr id="absolute"><th scope="row">Abs</th></tr>
+          </tbody>
+        </table>
+        <p id="edit-error" role="alert" class="error" hidden></p>
+      </div>
+    </section>
+    <section id="check" aria-label="全量精确比对">
+      <div class="row spread summary" id="summary">
+        <div role="status" aria-atomic="true">
+          <strong id="score"></strong>
+          <p id="first"></p>
+        </div>
+        <button id="jump" type="button">跳到首错</button>
+      </div>
+      <figure id="map">
+        <figcaption class="row spread">
+          <h2>输出 z <span class="note">· 每格一项，点核看起点</span></h2>
+          <span class="legend row note">
+            <span><i class="passed"></i>有效</span><span><i class="padding"></i>补齐</span>
+            <span><i class="mismatch"></i>不符</span><span><i class="pointer"></i>观察项</span>
+          </span>
+        </figcaption>
+        <div id="cores"></div>
+      </figure>
+    </section>
+    <section aria-label="观察单项">
+      <div class="row observe">
+        <label for="index"><strong>观察下标 <var>i</var></strong></label>
+        <input id="index" type="number" inputmode="numeric" required aria-describedby="bounds index-error">
+        <span id="bounds" class="note"></span>
+        <input id="index-range" type="range" aria-label="观察下标滑块">
+      </div>
+      <p id="index-error" role="alert" class="error" hidden></p>
+      <div id="detail">
+        <div class="row spread">
+          <h2 id="place"></h2>
+          <span class="note" id="tile"></span>
+        </div>
+        <div id="slots" role="group" aria-label="本轮全局下标，按槽号排列"></div>
+        <div class="row spread note">
+          <p id="offset"></p>
+          <span class="formula">绝对差目标
+            <math xmlns="http://www.w3.org/1998/Math/MathML">
+              <semantics>
+                <mrow>
+                  <msub><mi>z</mi><mi>i</mi></msub><mo>=</mo>
+                  <mo fence="true" form="prefix">|</mo>
+                  <msub><mi>x</mi><mi>i</mi></msub><mo>−</mo><msub><mi>y</mi><mi>i</mi></msub>
+                  <mo fence="true" form="postfix">|</mo>
+                </mrow>
+                <annotation encoding="application/x-tex">z_i=\lvert x_i-y_i\rvert</annotation>
+              </semantics>
+            </math>
+          </span>
+        </div>
+        <dl class="flow">
+          <div class="source"><dt id="x-title"></dt><dd id="x"></dd></div>
+          <div class="source"><dt id="y-title"></dt><dd id="y"></dd></div>
+          <div><dt>相减 Sub</dt><dd id="sub"></dd></div>
+          <div><dt>绝对值 Abs</dt><dd id="abs"></dd></div>
+          <div class="result"><dt id="write-title"></dt><dd id="actual"></dd></div>
+          <div class="result"><dt>独立期望</dt><dd id="expected"></dd></div>
+        </dl>
+        <div role="status" aria-atomic="true">
+          <p id="verdict"></p>
+          <code id="equation"></code>
+          <p id="diagnosis"></p>
+        </div>
+      </div>
+    </section>
+  </div>
+  <footer class="note">核、轮、槽和下标都从 0 开始。先把输出填成哨兵，计算后逐项精确比对，连补齐位也检查。数值通过仍不能排除越界。</footer>
+</main>
+<script>
+'use strict';
+
+const ALIGNMENT_BYTES = 32;
+const GROUP_SIZE = ALIGNMENT_BYTES / Float32Array.BYTES_PER_ELEMENT;
+const CORE_LIMIT = 4;
+const TILE_SIZE = 16;
+const BUFFERS = 1;
+const FIRST_INDEX = 0;
+const INDEX_STEP = 1;
+const PADDING = 0;
+const SENTINEL = -1;
+const DENOMINATOR = 65536;
+const TERM_OFFSET = 1;
+const TERM_TEX = `t=\\frac{i+${TERM_OFFSET}}{${DENOMINATOR}}`;
+const X_WEIGHT = 2;
+const EVEN_Y_WEIGHT = 3;
+const PARITY_PERIOD = 2;
+const EVEN = 0;
+const TARGET_CORE = 3;
+const TARGET_ROUND = 1;
+const LOCATOR_LENGTH = 129;
+const LOCATOR = {
+  label : `${LOCATOR_LENGTH} 项定位`,
+  length : LOCATOR_LENGTH,
+  start : 120
+};
+const TEMPERATURE = {
+  label : '温度',
+  x : [ 21, 18, 20, 25 ],
+  y : [ 20, 21, 20, 23 ],
+  start : 1
+};
+const MIXED = {
+  label : '混合符号',
+  x : [ -2, 0, 3, 5 ],
+  y : [ -2, 4, -1, 8 ],
+  start : 1
+};
+const PRESETS = [ LOCATOR, TEMPERATURE, MIXED ];
+const MIN_INPUT = -999;
+const MAX_INPUT = 999;
+const INTEGER_STEP = 1;
+const EDITABLE_INTEGER = {
+  type : 'number',
+  required : true,
+  min : MIN_INPUT,
+  max : MAX_INPUT,
+  step : INTEGER_STEP
+};
+const SIGN_BOUNDARY = 0;
+const NORMAL = '无故障';
+const SKIP_WRITE = '漏写';
+const REPEAT_READ = '重复读本核首块';
+const SKIP_ABS = '漏 Abs';
+const FAULTS = [ NORMAL, SKIP_WRITE, REPEAT_READ, SKIP_ABS ];
+const NARROW_COLUMNS = 8;
+const UNAVAILABLE = '—';
+const byId = id => document.getElementById(id);
+const indexField = byId('index');
+const range = byId('index-range');
+let preset = LOCATOR;
+let fault = NORMAL;
+let run;
+
+function partition(length) {
+  const groups = Math.ceil(length / GROUP_SIZE);
+  const count = Math.min(CORE_LIMIT, groups);
+  const q = Math.floor(groups / count);
+  const r = groups % count;
+  const boundary = b => GROUP_SIZE * (b * q + Math.min(b, r));
+  const cores = Array.from(
+      {length : count},
+      (_, b) =>
+          ({id : b, start : boundary(b), end : boundary(b + INDEX_STEP)}));
+  return {cores, size : groups * GROUP_SIZE};
+}
+
+function generate(length, size) {
+  const x = new Float32Array(size);
+  const y = new Float32Array(size);
+  if (preset === LOCATOR) {
+    for (let i = 0; i < length; ++i) {
+      const t = (i + TERM_OFFSET) / DENOMINATOR;
+      x[i] = X_WEIGHT * t;
+      y[i] = i % PARITY_PERIOD === EVEN ? EVEN_Y_WEIGHT * t : t;
+    }
+  } else {
+    x.set(columns.map(col => col.x.valueAsNumber));
+    y.set(columns.map(col => col.y.valueAsNumber));
+  }
+  return {x, y};
+}
+
+// 参考只用目标下标和原输入，不依赖模拟端的分核、读偏移和中间值。
+function reference(i, length, x, y) {
+  if (i >= length)
+    return PADDING;
+  if (preset === LOCATOR)
+    return (i + TERM_OFFSET) / DENOMINATOR;
+  return Math.max(x[i], y[i]) - Math.min(x[i], y[i]);
+}
+
+function simulate() {
+  const length = preset === LOCATOR ? LOCATOR.length : columns.length;
+  const {cores, size} = partition(length);
+  const {x, y} = generate(length, size);
+  const output = new Float32Array(size).fill(SENTINEL);
+  const steps = new Array(size);
+  for (const core of cores) {
+    let round = 0;
+    for (let g = core.start; g < core.end; ++round) {
+      const m = Math.min(TILE_SIZE, core.end - g);
+      const target = preset === LOCATOR && core.id === TARGET_CORE &&
+                     round === TARGET_ROUND;
+      const mode = target ? fault : NORMAL;
+      const source = mode === REPEAT_READ ? core.start : g;
+      for (let slot = 0; slot < m; ++slot) {
+        const i = g + slot;
+        const read = source + slot;
+        const sub = Math.fround(x[read] - y[read]);
+        const abs = mode === SKIP_ABS ? null : Math.fround(Math.abs(sub));
+        if (mode !== SKIP_WRITE)
+          output[i] = abs ?? sub;
+        steps[i] = {mode, read, x : x[read], y : y[read], sub, abs};
+      }
+      g += m;
+    }
+  }
+  // 模拟结束后按全局顺序扫完 P 项，首错由实际比对产生。
+  const rows = steps.map((step, i) => {
+    const expected = reference(i, length, x, y);
+    const actual = output[i];
+    return {
+      ...step,
+      i,
+      expected,
+      actual,
+      failed : actual !== expected,
+      padding : i >= length
+    };
+  });
+  const failures = rows.filter(row => row.failed);
+  return {cores, length, size, rows, failures};
+}
+
+function locate(i) {
+  const core = run.cores.find(c => i >= c.start && i < c.end);
+  const offset = i - core.start;
+  const round = Math.floor(offset / TILE_SIZE);
+  const start = core.start + round * TILE_SIZE;
+  const end = Math.min(start + TILE_SIZE, core.end);
+  const valid = Math.min(end, run.length) - start;
+  return {core, offset, round, start, end, valid, slot : offset % TILE_SIZE};
+}
+
+function position({core, round, slot}) {
+  return `核 ${core.id} · 轮 ${round} · 槽 ${slot}`;
+}
+
+function value(number) {
+  if (preset !== LOCATOR || number === SENTINEL || number === PADDING)
+    return String(number);
+  return `${number * DENOMINATOR}/${DENOMINATOR}`;
+}
+
+function describe(row) {
+  return `实值 ${value(row.actual)}，期望 ${value(row.expected)}`;
+}
+
+function calculation(row) {
+  const {x, y, sub, abs, read, mode, i} = row;
+  const right = y < SIGN_BOUNDARY ? `(${value(y)})` : value(y);
+  const diff = `${value(x)} − ${right} = ${value(sub)}`;
+  const result = abs === null ? '跳过 Abs' : `|${value(sub)}| = ${value(abs)}`;
+  const action = mode === SKIP_WRITE ? '未写，保留' : '写入';
+  return `读 [${read}] → ${diff} → ${result} → z[${i}] ${action} ${
+      value(row.actual)}`;
+}
+
+function explain(row) {
+  const {mode, failed, read, i, padding} = row;
+  if (mode === SKIP_WRITE) {
+    return `算完后没有搬出，z[${i}] 仍是哨兵 ${
+        SENTINEL}。检查本轮 CopyOut 是否执行、写回地址是否正确。`;
+  }
+  if (mode === REPEAT_READ) {
+    return `本应读 [${i}]，却读了 [${read}]。实值恰好是下标 ${
+        read} 的期望。检查 CopyIn 是否漏加了本轮的核内偏移。`;
+  }
+  if (mode === SKIP_ABS) {
+    const sign = failed ? '负差被直接写回。'
+                        : '此处差值非负，漏掉 Abs 也能对上。跳到首错看负差。';
+    return sign + '检查 Sub 后是否执行 Abs，以及入队的是哪个结果。';
+  }
+  if (padding)
+    return '这是补齐位。两路输入补零，期望也为零。验收时检查，交付时只取前 N 项。';
+  if (preset !== LOCATOR)
+    return '参考值取较大的数减较小的数。试着交换 x 和 y，观察 Sub 的符号和 Abs 的结果。';
+  if (fault !== NORMAL)
+    return '本轮未注入故障，跳到首错查看异常轮。';
+  return '偶数位的差为 −t，奇数位为 t，取绝对值后都应为 t。试试“漏 Abs”，再点相邻的奇数位。';
+}
+
+function button(parent, label, action) {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.textContent = label;
+  item.addEventListener('click', action);
+  parent.append(item);
+  return item;
+}
+
+function renderMap() {
+  const map = byId('cores');
+  map.replaceChildren();
+  map.style.gridTemplateColumns =
+      run.cores.map(c => `${c.end - c.start}fr`).join(' ');
+  for (const core of run.cores) {
+    const name = `核 ${core.id} [${core.start},${core.end})`;
+    const item = button(map, name, () => observe(core.start));
+    item.className = 'core';
+    const strip = document.createElement('span');
+    strip.className = 'strip';
+    strip.setAttribute('aria-hidden', 'true');
+    const segment = run.rows.slice(core.start, core.end);
+    for (const row of segment) {
+      const mark = document.createElement('i');
+      mark.className = row.padding ? 'padding' : 'passed';
+      if (row.failed)
+        mark.classList.add('mismatch');
+      strip.append(mark);
+    }
+    const errors = segment.filter(row => row.failed).length;
+    item.setAttribute('aria-label',
+                      `${name}，${errors} 项不符，观察下标 ${core.start}`);
+    item.append(strip);
+  }
+}
+
+function renderSummary() {
+  const {length, size, cores, failures} = run;
+  const first = failures[FIRST_INDEX];
+  byId('config').textContent = `N=${length} · C=${CORE_LIMIT} · T=${
+      TILE_SIZE} · B=${BUFFERS} · K=${cores.length} · P=${size}`;
+  byId('summary').classList.toggle('failed', Boolean(first));
+  byId('score').textContent =
+      first ? `${size} 项中 ${failures.length} 项不符` : `${size} 项全部通过`;
+  byId('first').textContent =
+      first ? `首错 i = ${first.i} · ${position(locate(first.i))} · ${
+                  describe(first)}`
+            : `${length} 项有效，${size - length} 项补齐。哨兵 ${
+                  SENTINEL} 已全部覆盖。`;
+  byId('jump').disabled = !first;
+  if (preset === LOCATOR)
+    renderMap();
+}
+
+function markSelection(selected, coreId) {
+  if (preset !== LOCATOR) {
+    columns.forEach((col, i) =>
+                        col.point.setAttribute('aria-pressed', i === selected));
+    return;
+  }
+  const map = byId('cores');
+  Array.from(map.children)
+      .forEach((item, b) => item.setAttribute('aria-current', b === coreId));
+  const previous = map.querySelector('.mark');
+  if (previous)
+    previous.classList.remove('mark');
+  if (selected !== null)
+    map.querySelectorAll('.strip i')[selected].classList.add('mark');
+}
+
+function renderSlots(where, selected) {
+  const {core, start, end, valid} = where;
+  const count = end - start;
+  const grid = byId('slots');
+  grid.style.setProperty('--columns', count);
+  grid.style.setProperty('--narrow-columns', Math.min(NARROW_COLUMNS, count));
+  slots.forEach((item, slot) => {
+    item.hidden = slot >= count;
+    if (item.hidden)
+      return;
+    const i = start + slot;
+    const row = run.rows[i];
+    const kind = row.padding ? '补齐' : '有效';
+    const state = row.failed ? '不符' : '通过';
+    item.classList.toggle('padding', row.padding);
+    item.classList.toggle('failed', row.failed);
+    item.setAttribute('aria-current', i === selected);
+    item.setAttribute('aria-label', `下标 ${i}，槽 ${slot}，${kind}，${state}`);
+    item.dataset.index = i;
+    const flag = document.createElement('span');
+    flag.textContent = (row.padding ? '补' : '') + (row.failed ? '×' : '✓');
+    item.replaceChildren(String(i), flag);
+  });
+  markSelection(selected, core.id);
+  byId('place').textContent = `i = ${selected} · ${position(where)}`;
+  byId('tile').textContent =
+      `本轮 [${start},${end}) · 有效 ${valid} · 补齐 ${count - valid}`;
+  byId('offset').textContent =
+      `核内偏移 ${selected} − ${core.start} = ${where.offset}。除以块长 ${
+          TILE_SIZE}，商 ${where.round} 是轮号，余数 ${where.slot} 是槽号。`;
+}
+
+function renderFlow(row) {
+  const {i, read, mode, x, y, sub, abs, actual, expected, failed, padding} =
+      row;
+  const show = (id, text, highlight) => {
+    const field = byId(id);
+    field.textContent = text;
+    field.parentElement.classList.toggle('failed', highlight);
+  };
+  byId('x-title').textContent = `读 x[${read}]`;
+  byId('y-title').textContent = `读 y[${read}]`;
+  byId('write-title').textContent =
+      mode === SKIP_WRITE ? `未写 z[${i}]` : `写回 z[${i}]`;
+  show('x', value(x), read !== i);
+  show('y', value(y), read !== i);
+  byId('sub').textContent = value(sub);
+  show('abs', abs === null ? '跳过' : value(abs), abs === null);
+  show('actual', value(actual), failed);
+  byId('expected').textContent = value(expected);
+  byId('verdict').textContent = `i = ${i}（${padding ? '补齐' : '有效'}）${
+      failed ? '× 不符' : '✓ 通过'} · ${describe(row)}`;
+  const ref = preset === LOCATOR && !padding
+                  ? `。期望 t = (${i} + ${TERM_OFFSET})/${DENOMINATOR} = ${
+                        value(expected)}`
+                  : '';
+  byId('equation').textContent = calculation(row) + ref;
+  byId('diagnosis').textContent = explain(row);
+  byId('verdict').classList.toggle('failed', failed);
+  byId('diagnosis').classList.toggle('failed', mode !== NORMAL);
+}
+
+function validate(field) {
+  const valid = field.validity.valid && Number.isInteger(field.valueAsNumber);
+  field.setAttribute('aria-invalid', !valid);
+  return valid;
+}
+
+function refreshDetail() {
+  const valid = validate(indexField);
+  byId('index-error').hidden = valid;
+  byId('detail').hidden = !run || !valid;
+  if (byId('detail').hidden) {
+    markSelection(null, null);
+    return;
+  }
+  const i = indexField.valueAsNumber;
+  range.value = i;
+  renderSlots(locate(i), i);
+  renderFlow(run.rows[i]);
+}
+
+function observe(i) {
+  indexField.value = i;
+  refreshDetail();
+}
+
+function refresh() {
+  const invalid = [];
+  if (preset !== LOCATOR) {
+    for (const {x, y} of columns) {
+      for (const field of [x, y]) {
+        if (!validate(field))
+          invalid.push(field.getAttribute('aria-label'));
+      }
+    }
+  }
+  const ready = !invalid.length;
+  byId('edit-error').hidden = ready;
+  byId('edit-error').textContent =
+      ready ? ''
+            : `${invalid.join('、')} 请输入 ${MIN_INPUT} 至 ${
+                  MAX_INPUT} 的整数。`;
+  byId('check').hidden = !ready;
+  run = ready ? simulate() : null;
+  if (run)
+    renderSummary();
+  if (preset !== LOCATOR) {
+    columns.forEach((column, i) => {
+      column.sub.textContent = run ? run.rows[i].sub : UNAVAILABLE;
+      column.abs.textContent = run ? run.rows[i].abs : UNAVAILABLE;
+    });
+  }
+  refreshDetail();
+}
+
+function setFault(next) {
+  fault = next;
+  faultButtons.forEach(
+      (item, i) => item.setAttribute('aria-pressed', fault === FAULTS[i]));
+  refresh();
+}
+
+function choose(next) {
+  preset = next;
+  const locating = preset === LOCATOR;
+  presetButtons.forEach(
+      (item, i) => item.setAttribute('aria-pressed', preset === PRESETS[i]));
+  byId('fault-row').hidden = !locating;
+  byId('rule').hidden = !locating;
+  byId('editor').hidden = locating;
+  byId('map').hidden = !locating;
+  if (!locating) {
+    columns.forEach(({x, y}, i) => {
+      x.value = preset.x[i];
+      y.value = preset.y[i];
+    });
+  }
+  const length = locating ? LOCATOR.length : columns.length;
+  const last = partition(length).size - INDEX_STEP;
+  indexField.max = range.max = last;
+  byId('bounds').textContent = `${FIRST_INDEX} 至 ${last}，含补齐`;
+  byId('index-error').textContent =
+      `请输入 ${FIRST_INDEX} 至 ${last} 的整数下标。`;
+  indexField.value = range.value = preset.start;
+  setFault(NORMAL);
+}
+
+function makeColumn(i) {
+  const point = button(byId('points').insertCell(), i, () => observe(i));
+  point.setAttribute('aria-label', `观察第 ${i} 项`);
+  const input = name => {
+    const field = document.createElement('input');
+    Object.assign(field, EDITABLE_INTEGER);
+    field.setAttribute('aria-label', `${name}[${i}]`);
+    field.setAttribute('aria-describedby', 'edit-hint edit-error');
+    field.addEventListener('focus', () => observe(i));
+    field.addEventListener('input', () => {
+      indexField.value = i;
+      refresh();
+    });
+    byId(name + '-row').insertCell().append(field);
+    return field;
+  };
+  return {
+    point,
+    x : input('x'),
+    y : input('y'),
+    sub : byId('difference').insertCell(),
+    abs : byId('absolute').insertCell()
+  };
+}
+
+const columns = TEMPERATURE.x.map((_, i) => makeColumn(i));
+const presetButtons = PRESETS.map(
+    data => button(byId('presets'), data.label, () => choose(data)));
+const faultButtons = FAULTS.map(mode => {
+  const item = button(byId('fault'), mode, () => setFault(mode));
+  item.classList.toggle('injected', mode !== NORMAL);
+  return item;
+});
+const slots = Array.from({length : TILE_SIZE}, () => {
+  const item =
+      button(byId('slots'), '', () => observe(Number(item.dataset.index)));
+  item.className = 'slot';
+  return item;
+});
+
+byId('edit-hint').textContent = `可改 x、y，限 ${MIN_INPUT} 至 ${
+    MAX_INPUT} 的整数。点列号观察，重选预设恢复原值。故障仅用于定位集。`;
+byId('target').textContent = `仅注入核 ${TARGET_CORE} 第 ${TARGET_ROUND} 轮`;
+byId('term-offset').textContent = TERM_OFFSET;
+byId('denominator').textContent = DENOMINATOR;
+byId('term-tex').textContent = TERM_TEX;
+byId('input-rule').textContent = `x = ${X_WEIGHT}t，偶数位 y = ${
+    EVEN_Y_WEIGHT}t，奇数位 y = t。补齐位两路均为零。`;
+indexField.min = range.min = FIRST_INDEX;
+indexField.step = range.step = INDEX_STEP;
+indexField.addEventListener('input', refreshDetail);
+range.addEventListener('input', () => observe(range.valueAsNumber));
+byId('jump').addEventListener('click', () => {
+  const first = run?.failures[FIRST_INDEX];
+  if (first) {
+    observe(first.i);
+    indexField.focus({preventScroll : true});
+    byId('detail').scrollIntoView({block : 'nearest'});
+  }
+});
+byId('reset').addEventListener('click', () => choose(LOCATOR));
+choose(LOCATOR);
+</script>
+</body>
+</html>

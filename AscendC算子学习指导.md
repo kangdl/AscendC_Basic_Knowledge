@@ -4021,6 +4021,1526 @@ cublas.block_scaled_matmul_mxfp8(a, a_scale, b, b_scale, c)   # 教程 10
 
 ## 第四章 AscendC算子
 
+> **学习目标**
+> - 从四个温度点写出逐元素绝对差的计算规则，沿一个下标追到设备上的地址和片上槽位。
+> - 把 37 项分给三个任务，算出每轮能读写的字节数，解释为什么最后五个值也能安全写回。
+> - 顺着数据的去向写出 AbsDiff 的搬入、计算和搬出，分清核内同步、跨轮复用与主机等待。
+> - 从第一个错误反查核号和轮次，判断双缓冲是否值得保留，再把逐元素计算改成按行求平均。
+>
+> **阅读路线**　4.1～4.2 先看一次调用。4.3～4.5 借加法把地址、同步和边界逐一拆开。4.6 把它们合成一个完整的核函数。4.7～4.8 用同一组参数找错、读性能数据。4.9～4.10 再看换公式、换硬件和接入框架时需要重做哪些判断。
+>
+> **适用范围**　主线采用 CANN 社区版 9.0.0、Atlas A2 训练系列的 Ascend C SIMD 编程方式，直接从 Host 启动 Kernel。六张交互图都可以在页面里操作，无须安装软件或接入 NPU。手算和浏览器推演用来核对分工、地址与数值，性能样本另标假设。本章代码按接口和样例讲解，未在上述设备上编译或实测。
+
+### 4.1 从温度误差认识算子
+
+天气模型说第二个时刻是 21 度，传感器却读到 18 度。如果你只想知道预测差了几度，应该在曲线上标 $-3$ 还是 $3$？
+
+#### 4.1.1 先画出你想得到的那条曲线
+
+把同一时刻的两次读数写在同一列。先用实测值减去预测值，再把负号去掉。请先遮住最后两行，自己算一遍。
+
+| 时刻下标 $i$ | 0 | 1 | 2 | 3 |
+|---|---:|---:|---:|---:|
+| 实测 $x_i$ | 21 | 18 | 20 | 25 |
+| 预测 $y_i$ | 20 | 21 | 20 | 23 |
+| 有符号差 $d_i=x_i-y_i$ | 1 | $-3$ | 0 | 2 |
+| 绝对差 $z_i=\lvert d_i\rvert$ | 1 | 3 | 0 | 2 |
+
+*表4.1.1-1 四个时刻的温度与误差，单位为摄氏度*
+
+下标 1 的 $-3$ 告诉我们实测偏低，取绝对值后留下偏差大小 $3$。四个时刻都要保留，结果是一条曲线。把它们相加再除以 4 会得到 $1.5$ 度，一个数已经无法告诉你哪一刻最不准。到 4.9 做按行归约时，这个区别会直接改变任务的分法。
+
+把任意长度的输入、输出和计算规则约定下来，就有了一个**算子**。给这道题取名 AbsDiff。设有效元素数为 $N$，下标从零开始，规则是
+
+$$
+z_i=\lvert x_i-y_i\rvert,\qquad 0\le i<N.
+$$
+
+请用手指竖着划过表中的一列。算 $z_1$ 只要 $x_1$ 和 $y_1$，无须等 $z_0$ 算好。于是前两个时刻可以交给不同的任务。再横着看有符号差这一行。每个 $d_i$ 只被紧接着的绝对值用一次，算出 $z_i$ 后就可以丢掉。这两次观察分别给出了**并行分工**和**融合计算**的依据。
+
+#### 4.1.2 写代码之前先定下验收条件
+
+如果实测有四项，预测只有三项，按较短的长度配对仍能得到三个看起来很合理的数。第四个时刻却悄悄消失了。本章要求调用方在启动前发现这类错误。下表也约定了调用方和设备究竟可以访问哪些位置。
+
+| 要核对的条件 | 本章 AbsDiff 的约定 |
+|---|---|
+| 形状与类型 | 两个等长的一维 FP32 输入，一个同形 FP32 输出。长度不一致就拒绝，不做广播 |
+| 排布与别名 | 三段存储互不重叠。每段内相邻元素相隔一个 `float`，没有跨行空隙或负步长 |
+| 有效范围 | $0\le N\le 4\,194\,304$。空输入返回空结果，不必初始化设备或启动任务 |
+| 存储范围 | 主线由 Host 为三段各分配 $P$ 项，$P\ge N$。两个输入的 $[N,P)$ 都填零，输出全部预填 $-1$ |
+| 数值验收 | 对本章精确可表示的测试数据逐项核对 $[0,N)$，另验 $[N,P)$ 全为零。只把前 $N$ 项交给下游 |
+| 访存验收 | 三段的读写都留在各自允许的区间内。即使结果正确，也要单独检查访问范围 |
+
+*表4.1.2-1 AbsDiff 的输入、输出和验收约定*
+
+这里 $[a,b)$ 表示从 $a$ 开始、到 $b$ 之前结束，恰有 $b-a$ 项。$N$ 是用户要的长度，$P$ 是我们确实准备好、允许设备访问的长度。比如四个温度点可以各用八个位置存放，后四个位置的期望输出也很容易推出来，$\lvert 0-0\rvert=0$。如果调用方只给四个位置，随后紧挨着别人的数据，就必须改用 4.5 的另一种搬法。
+
+为什么输出先填 $-1$？绝对差不可能是负数。若把输出预置为零，漏写下标 2 时，留在原处的零就恰好等于正确答案。这个专门留下来暴露漏写的值叫**哨兵**。浮点随机数的舍入、无穷大和 NaN 需要另定验收规则，不能从这张小表推断任意输入都适合精确比较。
+
+#### 4.1.3 什么时候值得把两步合在一起
+
+只为四个数把数据送到设备再取回来，复制和启动就可能比计算更费时。若模型每一层都在处理上百万个数，而且数据已经在设备上，问题就变成了能否少走一趟大内存。
+
+先看框架已有的减法、绝对值或等价算子，再看编译器实际提交了几个任务。假如两步分开执行，并把中间差写入设备的全局内存，第一步每项读两个 FP32、写一个，第二步再读一个、写一个。这样每项合计访问 $5\times4=20$ B。把差保留在核内，第二步就地取绝对值，每项只剩两读一写，共 $3\times4=12$ B。这里数的是算法要求的读写字节，缓存和调度还会影响实际时间。
+
+若现成路径已经融合，这笔节省可能早已兑现。先记录常见输入规模、调用次数和端到端耗时，再决定是否值得自行承担切分、同步、测试和跨版本维护。自定义实现中，真正运行在设备上完成计算的函数叫 **Kernel（核函数）**。完整算子还要处理输入检查、形状推导和调用接口，4.10 会把这些工作一一接上。
+
+**自检**　应用原来用时 100 ms，其中这一步占 10 ms。即使把这一步的耗时减半，整段程序能快一倍吗？其余 90 ms 不变，新总时间为 $90+5=95$ ms，整体加速约为 $100/95\approx1.053$ 倍。下一节就从一次调用中找出，哪些时间花在核函数之外。
+
+### 4.2 Host 如何发起一次计算
+
+下标 1 的两个数还在 CPU 的内存里，怎样让 NPU 算出 $3$，再让 CPU 安全地读到它？
+
+**Ascend C 是用 C/C++ 写昇腾算子的一套编程扩展和接口。** 它让你在核函数中写明数据搬到哪里、对哪一段做矢量运算、下一步要等谁。第三章的 Triton 也能描述并行计算，常用 `tl.program_id` 选中数据块，由编译器安排许多片上存储和同步细节。本章用 Ascend C 显式分配缓冲并安排交接。昇腾的 [CANN 软件栈](https://www.hiascend.com/cann/document) 提供编译器、运行时和算子开发工具，其中 **AscendCL** 的 `aclrt*` 接口供 CPU 上的主机程序（Host）选设备、管理内存和流。核函数由设备（Device，这里是 NPU）执行。
+
+多掌握这些细节有什么用？可以从手里的问题倒推自己需要控制哪一步。
+
+| 可以直接控制的事 | 在什么场景有用 | 随之要付出的代价或限制 |
+|---|---|---|
+| 让中间量留在片上 | 两步连续使用同一段差值，省下一次写出和读回 | 要算清哪些数据同时占空间。其他分支若也要用差值，仍须保留它 |
+| 选择每轮处理的长度 | 连续的长向量可以成批搬运，分摊循环开销 | 太小会频繁交接，太大又装不下。离散取数还要重新设计访问方式 |
+| 按数据依赖分配并行任务 | 各时刻的误差彼此独立，可以同时计算 | 必须证明没有漏项和争写。若所有任务都更新同一个总和，还要安排合并 |
+| 选择指令和缓冲方式 | 同一核反复处理多块时，可让下一块搬入与本块计算重叠 | 多留一份缓冲会占用片上空间。只有一块时没有下一块可搬，换产品还得复核指令支持 |
+
+*表4.2-1 从计算场景选择 Ascend C 的控制方式*
+
+#### 4.2.1 沿着一对读数分清两层搬运
+
+先把设备上的两个存储位置标出来。**GM（Global Memory）** 是设备各核能访问的全局内存，足以放下整条曲线。**UB（Unified Buffer）** 是本例中每个矢量核使用的片上工作区，只放眼前这一段。图里挑出第二个时刻，其余各项走同样的路。
+
+```mermaid
+flowchart TB
+    H["Host 主机内存<br/>输入 18、21<br/>核对结果 3"]
+    G["GM 全局内存<br/>输入 x、y<br/>输出 z"]
+    U["UB 片上缓冲<br/>输入 18、21<br/>输出 3"]
+    D["UB 输出槽 1<br/>有符号差 −3"]
+    H -->|"① H2D 送入"| G
+    G -->|"② MTE2 搬入"| U
+    U -->|"③ Sub 相减"| D
+    D -->|"④ Abs 取绝对值"| U
+    U -->|"⑤ MTE3 搬出"| G
+    G -->|"⑥ 等流完成再 D2H"| H
+```
+
+*图4.2.1-1 下标 1 从主机出发，经 GM 和 UB 回到主机*
+
+先看步骤 ① 和 ⑥。Host 用 `aclrtMemcpy` 把两条输入送到设备，方向叫 H2D（Host to Device）。完成计算后，把输出取回的方向叫 D2H（Device to Host）。已经在设备上衔接的模型层可以直接交接 GM 地址，省去主机与设备之间的往返。
+
+再看步骤 ② 至 ⑤。某个矢量核（AIV）上的 Scalar 标量单元算下标、控制循环并发出指令。核内的 `AscendC::DataCopy` 让内存传输引擎 MTE2 从 GM 搬入 UB，Vector 在 UB 上做减法和绝对值，最后 MTE3 把结果搬回 GM。这一层即使输入已在设备上也要考虑。本例用 SIMD（一条指令让多份数据做同一种运算），一次接口调用可以覆盖多次硬件矢量迭代。这里用不到擅长矩阵乘加的 Cube。
+
+若只量核函数的时间，通常只量到步骤 ② 至 ⑤。把 H2D 和 D2H 都计入再与它比较，两个时间回答的问题就不同了。各执行单元的位置可以对照 [CANN 的 220x 架构图](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0011.html) 和 5.3 节。
+
+#### 4.2.2 从一整条曲线缩小到一轮工作
+
+一条长度为 $1\,048\,576$ 的 FP32 曲线占 $4$ MiB，两条输入和一条输出共 $12$ MiB。若三条都塞进一个核的 UB，远超这里能用的空间。可以分两次切。
+
+先做**分核**。与 3.3 节的一个 program 实例相似，这里一次启动包含若干份执行同一段代码的逻辑任务，称为 block。每份任务用 `GetBlockIdx()` 取得自己的编号，用 `GetBlockNum()` 取得本次启动的任务数，各管一段 GM。下文为了方便说「核 2」，指编号为 2 的任务，不据此推断物理核编号或完成顺序。
+
+再做**核内分块**。一个任务分几轮走完自己的区间。一轮放进 UB 的那一小段叫 tile，用完就让下一轮复用空间。选择这些区间和块长的过程称为 tiling。还有一个名字很像的 data block，它在本章连续搬运中是 32 B 的数据单位，能放 $32/4=8$ 个 FP32。一个任务能做多轮，一轮又能搬多个这样的单位。
+
+读下面两行时，先把变量标上单位。假设 `x` 是设备入口收到的原始全局地址，`start` 和 `count` 分别是起点下标与元素数。
+
+```cpp
+AscendC::GlobalTensor<float> xGm;
+xGm.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(x) + start, count);
+```
+
+`AscendC::` 表示从这个命名空间里找类型或函数。`GlobalTensor<float>` 的尖括号指定元素类型，`xGm` 是已有 GM 区间的**视图**。`SetGlobalBuffer` 让视图记住从哪里开始、包含多少项，既没有分配 GM，也没有把值搬入 UB。要真正读到片上的 `LocalTensor<float>`，还得发起搬运。
+
+`__gm__` 标记地址空间。把地址先转成 `float *`，再加 16，会前进 $16\times4=64$ B。若在字节指针上先加 16 才转换，实际只前进了 4 个 FP32。反过来，在 `float *` 上加 64 又会前进 256 B。看见一个乘以 `sizeof(float)` 的表达式，可以先问接收它的接口要的是字节还是元素。
+
+#### 4.2.3 读懂启动行里的两组参数
+
+以 37 个有效值为例。Host 按 32 B 一份准备 5 份，三个张量各有 40 项。请求最多 3 个任务，每轮最多 16 项，每条队列先给一块缓冲。把这些数代入下面这条 Host 语句，4.6 再推导它们的通式。
+
+```cpp
+abs_diff<<<blocks, nullptr, stream>>>(xDevice, yDevice, zDevice, units, tile,
+                                      buffers);
+```
+
+| 写在哪里 | 本次取值 | 读取时要问的问题 |
+|---|---|---|
+| `blocks`，即 `blockDim` | $K=3$ | 实际启动几份工作？请求上限 $C$ 可能比它大 |
+| `nullptr` 和 `stream` | 系统参数留空，指定一条流 | 这次提交排在哪条流里？之后要等哪条流？ |
+| `xDevice, yDevice, zDevice` | 三个 GM 基址 | 每一段都确实准备了 $P\times4=160$ B 吗？ |
+| `units` | $U=5$ 个对齐单位 | 换算成元素有多少？若误传 40，设备会按 320 项分工 |
+| `tile` | $T=16$ 个元素 | 每块缓冲至少需要多少？这里是 64 B |
+| `buffers` | $B=1$ 块 | 每条队列有几块可轮换的存储？ |
+
+*表4.2.3-1 一次 AbsDiff 启动的调度参数与核函数实参*
+
+三重尖括号里决定怎样启动，圆括号里才是传入核函数的实参。为什么没有传 $N$？这里设备可以合法地算完全部 $P$ 项，后面补的零也不影响前面的答案。若外部只给 $N$ 个位置，或者要除以真实样本数，核函数就需要额外知道有效长度。
+
+#### 4.2.4 提交后谁等谁，最后谁回收
+
+**流（Stream）** 可以理解成一列有先后约束的工作。Host 发出启动请求之后可以继续向下执行。此时即使提交成功，设备也可能刚开始搬入。沿着一次自管资源的直调，试着找出哪一步之后才可以比较结果。
+
+1. Host 检查参数。非空时用 `aclInit` 初始化运行时，`aclrtSetDevice` 选定可见的逻辑设备，`aclrtCreateStream` 创建流。每一步都检查返回值。
+2. 用 `aclrtMallocHost` 准备主机缓冲，`aclrtMalloc` 为三个设备张量分别申请空间。写好两路有效输入和补零区，按字节复制到 GM。若做预热，等预热完成后再把输出全部重置成哨兵，免得上一次的结果掩盖本次漏写。
+3. 在选定的流上启动，先查 `aclrtGetLastError`，再查 `aclrtSynchronizeStream`。前者帮助发现提交时的错误，后者等待这条流上此前的工作完成，执行中的异步错误也可能到这时才暴露。
+4. 两项检查都成功后，按 D2H 方向复制并核对全部 $P$ 项。已确认没有任务再使用资源时，依次释放设备内存、主机内存和流。由这个程序独占管理的设备与运行时，最后才由它重置和结束。
+
+若一批任务提交到一半出错，前面成功提交的仍可能在使用原地址。先停止提交，仍要等已发出的工作。流同步失败时，自管设备的程序可再尝试 `aclrtSynchronizeDevice` 确认设备是否完成。即使这次等待成功，原来的错误也必须保留。若仍无法确认，不能把这些地址当成空闲内存交给下一次调用。接入框架后，要把错误交还资源的管理者，尤其不要在一次算子调用里重置共享设备。
+
+**自检**　在流 A 启动，却等了流 B，能读回结果吗？仅凭 B 已完成无法判定 A 的进度。应等待 A，或先用事件把 A 的完成显式接到 B 上。下一节进入一个核，看看为什么搬运与计算之间也会遇到类似的等待问题。
+
+### 4.3 跟一个元素进入 Vector 核
+
+全局下标从 2047 增加到 2048，只前进了一个数，为什么在核内看到的下标会一下子变成零？
+
+先把两步计算暂时换成一步加法，留下完全相同的两路搬入和一路搬出。图中有 8 个任务，每个处理连续的 2048 个 FP32，一轮就能处理完。先猜一猜下标 2050 应该落在哪个核、哪个槽。
+
+[图4.3-1 元素去向](resources/chapter4/chapter4.3-add_element_trace.html)
+
+把全局下标依次设为 2047、2048。观察高亮从核 0 末尾跳到核 1 开头，槽位由 2047 变成 0。再选 2050，核 1 的槽 2 应当亮起。先别急着看和是多少，试着解释图中的 8200 B。
+
+#### 4.3.1 从全局下标反推出两个地址
+
+把每条数组想成按行连续放置的 $8\times2048$ 个数，一行恰好分给一个任务。每核长度 $L=2048$，核 $b$ 负责 $[bL,(b+1)L)$。给定全局下标 $i$，用整除找行，再用余数找这一行内的槽位 $j$。
+
+$$
+b=\left\lfloor\frac{i}{L}\right\rfloor,\qquad
+j=i-bL,\qquad i=bL+j.
+$$
+
+对 $i=2050$，核 1 先从各自的 GM 基址前进 $2048\times4=8192$ B，目标元素还需前进 $2\times4=8$ B，合计 8200 B。到了 UB，这一行放在各自缓冲的开头，因此只需从相应的 UB 起址前进 8 B。三张量的基址各不相同，相同的是相对偏移。
+
+| 看哪一段 | 元素区间 | 相对各自 GM 基址的字节区间 | 本轮 UB 槽位 |
+|---|---|---|---|
+| 核 0 的最后一项 | $[2047,2048)$ | $[8188,8192)$ | 2047 |
+| 核 1 的整个分片 | $[2048,4096)$ | $[8192,16384)$ | 0 到 2047 |
+| 核 1 的第三项 | $[2050,2051)$ | $[8200,8204)$ | 2 |
+
+*表4.3.1-1 从 GM 的字节区间找到 UB 中的元素*
+
+图中的数来自 [asc-devkit 基础 Add 样例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/00_introduction/01_add/add/add.asc)。输入按下标分别乘以 FP32 常量 $0.1$ 和 $0.2$。设 $\operatorname{fl}$ 表示舍入到 FP32，先把两个常量舍入，再分别舍入两次乘法的结果，最后舍入加法结果。
+
+$$
+\begin{aligned}
+x_i&=\operatorname{fl}(i\cdot\operatorname{fl}(0.1)),\\
+y_i&=\operatorname{fl}(i\cdot\operatorname{fl}(0.2)),\\
+z_i&=\operatorname{fl}(x_i+y_i).
+\end{aligned}
+$$
+
+下标 2050 的两次乘法恰好分别舍入为 205 和 410，相加得到 615。换到下标 3，两个乘积约为 $0.300000012$ 和 $0.600000024$，和约为 $0.900000036$。这也解释了为什么用十进制心算出的 $0.9$ 直接作精确参考有风险。6.2 节会拆开看这些数怎样编码。
+
+#### 4.3.2 在代码里找到同一段数据
+
+下面按基础样例保留固定分片和三处屏障，把重复出现的核起点提取为 `start`。`blockLength` 是编译时给定的每核元素数，`block_idx` 是运行时的任务编号。先只读含 `Gm` 的行，再读含 `Local` 的行，最后找出哪三行真的在搬数据。
+
+```cpp
+template <uint32_t blockLength>
+__vector__ __global__ void add_custom(__gm__ float *x, __gm__ float *y,
+                                      __gm__ float *z) {
+  AscendC::InitSocState();
+  const uint32_t start = block_idx * blockLength;
+  AscendC::GlobalTensor<float> xGm, yGm, zGm;
+  xGm.SetGlobalBuffer(x + start, blockLength);
+  yGm.SetGlobalBuffer(y + start, blockLength);
+  zGm.SetGlobalBuffer(z + start, blockLength);
+
+  AscendC::LocalMemAllocator<AscendC::Hardware::UB> ub;
+  auto xLocal = ub.Alloc<float, blockLength>();
+  auto yLocal = ub.Alloc<float, blockLength>();
+  auto zLocal = ub.Alloc<float, blockLength>();
+
+  AscendC::DataCopy(xLocal, xGm, blockLength);
+  AscendC::DataCopy(yLocal, yGm, blockLength);
+  AscendC::PipeBarrier<PIPE_ALL>();
+
+  AscendC::Add(zLocal, xLocal, yLocal, blockLength);
+  AscendC::PipeBarrier<PIPE_ALL>();
+
+  AscendC::DataCopy(zGm, zLocal, blockLength);
+  AscendC::PipeBarrier<PIPE_ALL>();
+}
+```
+
+`__global__` 标出可启动的入口，这个基础样例用 `__vector__` 指定矢量核。开头初始化核内状态，接着绑定三段 GM。三个 `Alloc` 分别给输入和输出留 2048 个 `float`，合计 $3\times2048\times4=24\,576$ B。`auto` 让编译器从返回值推断局部视图的类型。
+
+读 `DataCopy` 时先找第一个参数，它是**目的地**。前两次目的地在 UB，最后一次目的地在 GM。中间的 [Add](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0035.html) 也把目的地写在最前面。四次调用的最后一个实参都是元素数 2048。若填成字节数 8192，一次就会要求处理四倍的数据。
+
+#### 4.3.3 把三次等待换成三个问题
+
+不同流水可以同时推进。把搬运调用写在加法前面，只看源码行号还不能说明数据何时就绪。这个入门样例用 `PipeBarrier<PIPE_ALL>()` 在本核内分隔三个阶段。
+
+1. **可以开始读输入了吗？** 两路搬入都要完成。若只有实测值到达，预测值的位置可能还留着旧数据。
+2. **可以把结果搬走了吗？** 等 Vector 写完 `zLocal`，搬出流水才能读到本轮的和。
+3. **本核可以结束这段处理了吗？** 样例在搬出后再等一次，收尾前让本核发出的写回完成。Host 仍需等待整条流。
+
+现在把输入重新换成四个温度点，按 4.1 的约定各准备八个位置，由一个任务处理。仍取下标 1，两个输入槽里分别是 18 和 21。[Sub](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0036.html) 先在输出槽 1 写下 $18-21=-3$，等这次写入完成，[Abs](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0027.html) 从同一槽读回，再写成 3。搬出时 GM 只收到 3。这样就省下了为整条有符号差另开一段 GM 的开销。这里换的是任务规模和计算规则，不能拿八个位置直接喂给固定处理 $8\times2048$ 项的 Add。
+
+**自检**　如果只在绑定 `zGm` 时漏掉 `start`，再加一次屏障有用吗？八个任务都会争写 $[0,2048)$，余下七段无人写。屏障只能管住本核的执行顺序。修复时先让每个任务找回自己的输出起点。
+
+### 4.4 谁能复用这块 UB
+
+计算阶段刚把 X 从队列里取走，队列已经空了。下一轮现在就能把新的 X 搬进同一块 UB 吗？
+
+先沿用上节的 Add。图中 X、Y、Z 各有一条队列，各配一块 UB。请先想想「队列里有没有数据等人取」和「缓冲里有没有数据正被使用」会不会得到不同的答案。
+
+[图4.4-1 队列交接](resources/chapter4/chapter4.4-tque_lifecycle.html)
+
+先点「尝试提前出队」，空队会拦下这次操作。单步走到 X、Y 入队，再让 X 出队。此时 X 队列为空，计算阶段却还拿着 X。回退一步再重走，观察哪一步改变了持有者。继续到 Add 完成、Z 写回并释放，最后三块都应回到空闲。图中每一步表示一次逻辑交接，不代表一拍硬件时间。
+
+#### 4.4.1 一份数据从谁手里交到谁手里
+
+先只盯住 X。搬入阶段负责写 X，是生产者。计算阶段读取 X，是消费者。换成 Z，同一个计算阶段却成了生产者，消费者变为搬出阶段。两条路径都遵守下面的次序。
+
+```mermaid
+flowchart TB
+    F["空闲缓冲"] -->|"AllocTensor"| W["生产者持有<br/>写入数据"]
+    W -->|"EnQue"| Q["队列中待取"]
+    Q -->|"DeQue"| R["消费者持有<br/>读取数据"]
+    R -->|"FreeTensor"| F
+```
+
+*图4.4.1-1 一块队列缓冲的领用、交接和归还*
+
+`TPipe` 管理本任务的片上存储与同步资源。`TQue` 负责在使用这些资源的阶段之间交接。`AllocTensor<float>()` 从已经分好的缓冲里领一块，返回一个局部视图。生产者发出了相应的搬运或计算后，`EnQue` 将它交给队列。消费者通过 `DeQue<float>()` 取到视图，依靠队列安排的同步关系使用其中的数据。出队本身不会再从 GM 搬一次。
+
+下面截取 [队列 Add 样例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/00_introduction/01_add/add_tpipe_tque/add_tpipe_tque.asc) 中间的交接过程，变量名与稍后的 AbsDiff 保持一致。假设两路输入已经搬入并入队。读到每一行时，在图上找一找这块缓冲归谁。
+
+```cpp
+auto xL = xQueue.DeQue<float>();
+auto yL = yQueue.DeQue<float>();
+auto zL = zQueue.AllocTensor<float>();
+AscendC::Add(zL, xL, yL, count);
+zQueue.EnQue(zL);
+xQueue.FreeTensor(xL);
+yQueue.FreeTensor(yL);
+
+auto result = zQueue.DeQue<float>();
+AscendC::DataCopy(zGm, result, count);
+zQueue.FreeTensor(result);
+```
+
+`zL` 和 `result` 虽然名字不同，却指向这次交接的同一块输出。输入最后一次被 Add 使用，交出结果后就可以归还两块输入。输出最后一次被搬出流水读取，所以它的归还在 `DataCopy` 之后。`FreeTensor` 表示本阶段交还使用权，后续复用仍受同步关系约束。归还后就不要再通过旧视图读写，哪怕下一轮碰巧拿到同一地址。
+
+#### 4.4.2 深度为一为什么还能双缓冲
+
+假设只看 X 的一条队列。代码每轮先入队一次，很快就在计算阶段出队一次。即使下一轮搬入能与本轮计算重叠，程序也无须连续入队两次。要理解这件事，需要把声明和分配分开看。
+
+```cpp
+constexpr int kQueueDepth = 1;
+constexpr uint8_t kDoubleBuffer = 2;
+AscendC::TPipe pipe;
+AscendC::TQue<AscendC::TPosition::VECIN, kQueueDepth> xQueue;
+const uint32_t bytes = tile * sizeof(float);
+if (!pipe.InitBuffer(xQueue, kDoubleBuffer, bytes)) {
+  return;
+}
+```
+
+| 参数 | 它回答的问题 | 取 $T=16$ 时的含义 |
+|---|---|---|
+| [TQue 的 depth](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0137.html) | 同一队列在出队前需要连续入队几次？ | 入队、出队交替，深度取 1 |
+| [InitBuffer 的 num](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0110.html) | 这条队列有几块物理缓冲可轮换？ | $B=2$ 时有两块，可用另一块接下一轮 |
+| `InitBuffer` 的 `len` | 每一块需要多少字节？ | 每块 $16\times4=64$ B，单条队列两块共 128 B |
+
+*表4.4.2-1 队列深度、缓冲块数与单块容量*
+
+图中的 Add 每核只做一轮，采用单缓冲，每条队列分一块 $2048\times4=8192$ B。上面的片段把它换成较小的块，留两块给同一队列轮换。如果改成先连续入队两次再出队，深度也要重新算。若只把深度提高，仍只分一块存储，下一轮也没有第二块可以写。
+
+AbsDiff 的两条输入队列使用 `VECIN`，一条输出队列使用 `VECOUT`。三者都要占用 UB。每块按 32 B 对齐时，三条队列每核合计 $3BT\times4$ 字节。$T=16$ 时，单缓冲要 192 B，双缓冲要 384 B。这里还没算临时变量占用的缓冲、高阶接口的临时区和其他对齐开销。核内空间够用，也要检查队列与事件资源。关于同一核相邻两轮能否重叠，先留到 4.8 用时间线验证。
+
+#### 4.4.3 换回绝对差，还差哪一次等待
+
+把上面 Add 的那一行换成下面三行。先问一个很具体的问题，哪一次出队会让 `Abs` 等到 `Sub` 写完？
+
+```cpp
+AscendC::Sub(zL, xL, yL, count);
+AscendC::PipeBarrier<PIPE_V>();
+AscendC::Abs(zL, zL, count);
+```
+
+这里两条指令都在 Vector 流水上，`zL` 还在计算阶段手里，根本没有在两条指令之间入队再出队。示例把这次先写后读的依赖用 `PIPE_V` 显式标出。按 [PipeBarrier 说明](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0271.html)，开启自动同步时编译器可插入相应的同步。读别人的程序时，要结合编译方式判断，不能据此给每行都加上 `PIPE_ALL`。
+
+`Abs` 在此处读写同一类型、同一起点、同一范围的 UB 数据，每项只依赖自己，因而可以复用差值的空间。若把目的地址往后挪一个元素，写入可能破坏下一项还没读到的值，起址对齐也可能失效。要按具体接口复核[对齐与地址重叠约束](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0004.html)。这个局部复用不会放宽 4.1 中三个 GM 区间互不重叠的要求。
+
+**自检**　请按先后顺序查一遍输出。若收到的是 $-3$，先看 `Abs` 有没有执行、它有没有等到差值、Z 是否过早入队。若第二轮一搬入就破坏了第一轮，查最后一次使用与归还是否配对。若两个核写到同一地址，查分片。若只有 Host 偶尔读到旧值，查流与回读顺序。四种现象各有要等的对象，一个核内屏障管不到所有这些地方。
+
+### 4.5 最后几个元素能搬多少
+
+把 Add 从 16384 项改成 16387 项，多出的三项会自动交给最后一个核吗？
+
+先假设输入、输出和参考答案都已按新长度准备好。原来的固定分片仍只覆盖 $8\times2048=16384$ 项。改成运行时整除也一样，$\lfloor16387/8\rfloor=2048$。下标 16384、16385、16386 都没有主人。即使每个核都能完美处理自己的最后一轮，这三项仍然会漏掉。4.6 会解决分工问题。
+
+现在先确定最后三项有人管，把问题缩到一个核、19 项、每轮最多 16 项。第一轮用完 16 项后，GM 每路只剩 12 B。猜一猜，给连续搬运传 3、把长度向上取成 8、只搬有效字节，三种做法分别会碰到哪些位置？
+
+[图4.5-1 尾块边界](resources/chapter4/chapter4.5-tail_copy_pad.html)
+
+设 $N=19$，依次选择「连续搬运」「强行向上取整」「有效长度搬运」。只看从下标 16 开始的尾段。第一种实际搬了 0 B，第二种每路越界 5 项，第三种两个输入各读 12 B，UB 右侧各补 5 项，Add 算 3 项，输出只写 12 B。图中末尾额外放的哨兵用来观察越界请求，实际算子没有访问这些位置的权限。
+
+#### 4.5.1 覆盖了最后一项，为什么还是没搬到
+
+从起点 $g=0$ 开始，只要 $g<N$ 就取 $v=\min(16,N-g)$ 项，处理完令 $g$ 增加 $v$。这样 19 项恰好分成 $[0,16)$ 和 $[16,19)$。两段首尾相接，分工已经正确。接下来检查**每一次搬运**。
+
+本章用的 [DataCopy 连续搬运重载](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0103.html) 在 GM 和 UB 之间搬运相同类型的数据。`count` 按元素传入，搬运长度要满足 32 B 对齐，不足一个单位的部分向下截去。对 FP32，一次传 $v$ 项，按这条规则搬到的字节数是
+
+$$
+32\left\lfloor\frac{4v}{32}\right\rfloor.
+$$
+
+首段 $v=16$ 得 64 B，末段 $v=3$ 得 0 B。若这时照常计算，读到的可能是 UB 里上一轮留下的内容。连续写回也受同样的长度约束。起始地址还要单独核对，这组重载要求 UB 端按 32 B 对齐，GM 端按元素大小对齐。起点正确无法弥补长度不足。
+
+另一种诱人的做法是把 3 改成 8，正好搬 32 B。可它请求的区间变成了 $[16,24)$。相对各张量基址，合法尾段是 $[64,76)$ B，实际却会触及 $[64,96)$ B。多出的 20 B 可能属于相邻张量。给后续 Vector 指令加 mask，只让三个位置参与计算，也撤销不了已经发出的越界读，更限制不了下一次写回。
+
+**再试两个边界**　把图中的 $N$ 换成 16，只有完整的一轮。再换成 24，末轮只有 8 项，虽然没装满 16 项的缓冲，仍然能整搬 32 B。短块和不对齐是两件事。
+
+#### 4.5.2 外部只给 N 项，怎样双向搬运
+
+用 [DataCopyPad](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0265.html) 可以把 GM 允许读写的长度与 UB 需要容纳的长度分别告诉设备。先从末段反推参数。GM 这次只能给 3 个 FP32。UB 从对齐的槽 0 开始，放入 3 项再补 5 个零，恰好占 32 B。写回时只取前 3 项。
+
+下面是图中「有效长度搬运」的设备侧循环。假设一个任务处理整条数组，三个 `GlobalTensor<float>` 已各绑定 `totalLength` 个元素。三个 `LocalTensor<float>` 的起址都按 32 B 对齐，容量各为 16 个元素。沿用 4.3 的三次等待，便于只比较搬运方式。
+
+```cpp
+constexpr uint32_t kTileElements = 16;
+constexpr uint32_t kDataBlockBytes = 32;
+constexpr uint32_t kUnitElements = kDataBlockBytes / sizeof(float);
+constexpr uint16_t kSingleBlock = 1;
+constexpr uint32_t kNoGap = 0;
+constexpr bool kUsePaddingValue = true;
+constexpr uint8_t kNoLeftPadding = 0;
+constexpr float kZeroPadding = 0.0F;
+
+for (uint32_t start = 0; start < totalLength;) {
+  const uint32_t remaining = totalLength - start;
+  const uint32_t valid = remaining < kTileElements ? remaining : kTileElements;
+  const uint32_t units = (valid + kUnitElements - 1) / kUnitElements;
+  const uint32_t padded = units * kUnitElements;
+
+  AscendC::DataCopyExtParams copy{};
+  copy.blockCount = kSingleBlock;
+  copy.blockLen = valid * sizeof(float);
+  copy.srcStride = kNoGap;
+  copy.dstStride = kNoGap;
+  AscendC::DataCopyPadExtParams<float> pad{};
+  pad.isPad = kUsePaddingValue;
+  pad.leftPadding = kNoLeftPadding;
+  pad.rightPadding = static_cast<uint8_t>(padded - valid);
+  pad.paddingValue = kZeroPadding;
+
+  AscendC::DataCopyPad(xLocal, xGm[start], copy, pad);
+  AscendC::DataCopyPad(yLocal, yGm[start], copy, pad);
+  AscendC::PipeBarrier<PIPE_ALL>();
+  AscendC::Add(zLocal, xLocal, yLocal, static_cast<int32_t>(valid));
+  AscendC::PipeBarrier<PIPE_ALL>();
+  AscendC::DataCopyPad(zGm[start], zLocal, copy);
+  AscendC::PipeBarrier<PIPE_ALL>();
+  start += valid;
+}
+```
+
+两次搬入各用四个参数。`copy.blockLen` 只计从 GM 取的**字节数**，`pad.rightPadding` 则计在 UB 右侧补的**元素数**。显式设置 `isPad` 和 `paddingValue`，才能按这里的要求得到零。搬出改用三个参数，目的地换成 GM，沿用同一份 `copy`，所以写回长度仍是 12 B。把 `padded` 当成回写长度，就会把图中的五个哨兵一起覆盖。
+
+[官方填充样例的场景 2](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/03_basic_api/00_data_movement/data_copy_pad_gm2ub_ub2gm/data_copy_pad.asc) 每行读 59 个 FP32，右补 5 个，展示补齐后的 64 列。本例只交付原来的有效列。换接口或产品时，要核对方向、数据类型、起址、单块字节数和填充上限。这里左右各自的填充量不能超过 32 B，我们只补到最近的整份，最多补 7 个 FP32。若把 3 项一口气补满整轮 16 项，就要补 $13\times4=52$ B，超出了这个限制。
+
+代码里只有一个连续块，两个间隔都为零。改搬多行时，`srcStride` 和 `dstStride` 表示前一块结束到下一块开始的**间隔**。这条 A2 通路的 GM 侧按字节，UB 侧按 32 B 数据块。假如每行实际排了 12 个 FP32，只取前 8 个，GM 侧应跳过 $(12-8)\times4=16$ B，行首到行首的 48 B 已包含这次搬走的 32 B。UB 里每行 8 项紧接着放，间隔仍为零。交换方向时，还要把 GM 的间隔从源端换到目的端。
+
+#### 4.5.3 主机能控制分配时，为什么还可以搬八项
+
+现在回到 AbsDiff。设 $N=37$，从下标 32 起还要交付五个结果。两种调用约定都可以得到它们，关键在于谁提供最后三个位置。
+
+| 判断点 | 外部张量只承诺 $N=37$ 项 | Host 为每段实配 $P=40$ 项 |
+|---|---|---|
+| 核函数必须知道什么 | 真实的 $N$ 或等价的有效长度 | 共 5 个对齐单位，均可访问 |
+| 输入从 GM 搬多少 | 每路读 20 B，在 UB 右补 3 个零 | 每路读 32 B，末 3 项已由 Host 填零 |
+| 本轮计算多少 | 可只算 5 项，也可在两路补好零后算 8 项 | 按 8 项做 Sub 和 Abs |
+| 输出写到哪里 | 只写 $[32,37)$，共 20 B | 写 $[32,40)$，共 32 B，检查最后 3 项也为零 |
+| 最终交付 | 37 个有效结果 | 同样只交付 37 个有效结果 |
+
+*表4.5.3-1 同一条误差曲线在两种内存约定下的最后一次搬运*
+
+想把下一节的多核算法移到外部张量上，可以保留按整份分工的思路，但要把 GM 视图和实际读写都收回到有效边界。设本核分得的起点为 $s$，计划长度为 $L$。先判 $s<N$，再把视图长度限制为 $\min(L,N-s)$。本轮相对偏移为 $o$，全局起点 $g=s+o$，计划处理 $m$ 项。若 $g\ge N$ 就停止，避免无符号减法回绕。否则有效项数为
+
+$$
+v=\min(m,N-g).
+$$
+
+当 $v=m$ 且起点和长度满足对齐要求时，仍用普通连续搬运。末轮若 $v<m$，把上面代码的 `valid` 取为 $v$，用已经偏移过的 GM 视图加 $o$，两路各读 $4v$ B，补 $m-v$ 个零，再按 $4v$ B 写回。若使用 4.4 的队列，把这两种方向的调用分别放在搬入和搬出阶段，保留原来的交接顺序。不要把单核示例里的全局下标再加到核内视图上。
+
+这样就能给三个「尾」各问一个问题。**逻辑尾部**问最后一个对齐单位里有几项真数据。**核内短块**问这一轮能不能装满 $T$。**矢量迭代的尾部**问最后一次指令中有哪些位置参与计算，按元素数的接口或相应的 mask 处理这一层。第一问决定能不能访问补齐区，后两问都不能扩大调用者允许访问的范围。
+
+#### 4.5.4 换成 FP16，再看一次长短分片
+
+[官方矢量切分样例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/02_features/02_tiling_selector/vector_tiling_strategy/vector_tiling_strategy.asc) 换用连续 FP16 做 Add。这个对照例单独计算，别把 FP32 的 8 项一份带过来。这里每项 2 B，32 B 能装 16 项。样例用 8 个任务，主块长 3200 项，即 200 个对齐单位。每核只给三份主块留空间，合计 $3\times3200\times2=19\,200$ B，可以循环复用。
+
+| 场景 | 总元素数 | 各核分片长度 | 做完 10 个主块后，每核还剩多少项 |
+|---|---:|---|---|
+| 0 主块均分 | 256000 | 八核各 32000 | 都没有剩余 |
+| 1 尾块均分 | 260096 | 八核各 32512 | 都剩 512 |
+| 2 尾核切分 | 256064 | 前四核各 32016，后四核各 32000 | 前组剩 16，后组没有剩余 |
+| 3 尾核尾块切分 | 258112 | 前四核各 32272，后四核各 32256 | 前组剩 272，后组剩 256 |
+
+*表4.5.4-1 FP16 Add 的四种核间分片和核内尾块*
+
+试着还原最后一行。八个核每核领一个主块，一次分出 $8\times3200=25\,600$ 项。十次后分出 256000 项，还剩 2112 项。改为每核领一份 16 项，每次分出 128 项。还能均分 16 次，每核再领 256 项。最后剩 $2112-16\times128=64$ 项，正好让前四核各多领 16 项。于是后四核各得 $32000+256=32256$ 项，前四核各得 32272 项。
+
+沿核 4 再往下走。前四个长分片占去 $4\times32272=129088$ 项，所以核 4 从这里开始。处理完十个主块，核内偏移是 32000，尾块从全局下标 $129088+32000=161088$ 开始。搬入 UB 后从槽 0 做 256 项 Add，再写回 $[161088,161344)$，恰好接到核 5 的起点。样例用 `SetFlag` 和 `WaitFlag` 表达跨流水等待，防止下一轮改写仍在使用的缓冲。具体事件方向可查[不同流水间的同步](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0270.html)。
+
+**自检**　核 4 属于分片较短的「尾核」，为什么它的尾块仍可普通搬运？256 个 FP16 占 512 B，仍是 32 B 的整倍数。表中四个总长度也都已经对齐。若把最后一行减去一项，只把分工数字向上取整不会改变 GM 的实际分配。这时需要重新选择表4.5.3-1 中的约定。
+
+### 4.6 把 37 项分给三个任务
+
+第 37 个温度点该由谁算？如果再问它在第几轮、落在哪个 UB 槽、这一轮究竟写回多少个数，你能从同一张分工表里全部读出来吗？
+
+回到 Host 实配补齐区的 AbsDiff。设 $N=37$，最多用 $C=3$ 个任务，一轮最多放 $T=16$ 项，每条队列给 $B=1$ 块缓冲。先在纸上排五格，每格放八项。只填入 37 项，余下三个位置写零。试着把这五格整格分给三个人。
+
+[图4.6-1 分核、短块与 UB](resources/chapter4/chapter4.6-absdiff_partition.html)
+
+选核 2 的第 0 轮。它从全局下标 32 开始，所以第 37 个点，也就是下标 36，落在槽 $36-32=4$。请把图中 16 个槽分三段读。槽 0～4 放五个真值，槽 5～7 放三个补零，槽 8～15 这次根本没用。**本轮有效 5 项，搬算 8 项，容量 16 项。** 若能把这三个数分开，后面的循环就容易写了。
+
+#### 4.6.1 先分完整的搬运单位
+
+设一个对齐单位装 $A=32/4=8$ 个 FP32。先向上取整得到单位总数 $U$，再把单位换算成每个张量的实配项数 $P$。最多请求 $C$ 个任务，每个任务至少领一份，所以实际启动数为 $K$。
+
+$$
+U=\left\lceil\frac{N}{A}\right\rceil,\qquad
+P=AU,\qquad K=\min(C,U).
+$$
+
+空输入直接返回空结果。此时 $U=P=K=0$，尤其不能再拿 $K$ 当除数。非空时，先给每个任务同样多的整份，余下的每份依次发给靠前的任务。
+
+$$
+q=\left\lfloor\frac{U}{K}\right\rfloor,\qquad r=U\bmod K.
+$$
+
+37 项得到 $U=5$、$P=40$、$K=3$，商 $q=1$，余 $r=2$。三个任务先各领一份，还剩两份，核 0 和核 1 再各领一份。这就得到了 2、2、1。要找核 2 的起点，应该数一数**前面的核总共拿走了多少**。
+
+| 核号 $b$ | 前面按商分走的份数 | 前面多拿的份数 | 本核份数 | 本核 GM 区间 | 有效项数 |
+|---:|---:|---:|---:|---|---:|
+| 0 | 0 | 0 | 2 | $[0,16)$ | 16 |
+| 1 | 1 | 1 | 2 | $[16,32)$ | 16 |
+| 2 | 2 | 2 | 1 | $[32,40)$ | 5 |
+
+*表4.6.1-1 五个对齐单位分给三个任务*
+
+编号 $b$ 前面有 $b$ 个任务，每个必得 $q$ 份。额外领到一份的任务只可能在前 $r$ 个之中，所以在当前任务之前一共多发了 $\min(b,r)$ 份。用 $s_b$ 表示本核起点，$L_b$ 表示本核长度，二者都按元素计。式中的 $\mathbf{1}_{b<r}$ 在 $b<r$ 时为 1，否则为 0。
+
+$$
+\begin{aligned}
+s_b &= A\bigl(bq+\min(b,r)\bigr),\\
+L_b &= A\bigl(q+\mathbf{1}_{b<r}\bigr).
+\end{aligned}
+$$
+
+**为什么不能照抄 Add 的「核号乘本核长度」？** 核 2 只有 8 项，若用 $2\times8=16$ 当起点，它就会重写核 1 的 $[16,24)$，真正的 $[32,40)$ 则无人处理。等长分片时那个乘法恰好等于前面长度之和，长短分片时就不成立了。
+
+#### 4.6.2 怎样证明换一个长度仍然覆盖恰好一次
+
+试着拿一支笔沿各核的区间往右走。笔尖从 $s_0=0$ 出发，每走完一个核都应该恰好停在下一核的起点。把起点公式相减，得到
+
+$$
+s_{b+1}-s_b=A\bigl(q+\min(b+1,r)-\min(b,r)\bigr).
+$$
+
+当 $b<r$ 时，两个最小值相差 1，正好多走一份。当 $b\ge r$ 时，两者都等于 $r$，只走 $q$ 份。无论哪种情况，右边都是 $L_b$。因此相邻区间既不重叠，也不留空洞。再用同一公式算一个只作终点的 $s_K$，得到
+
+$$
+s_K=A(Kq+r)=AU=P.
+$$
+
+最后一笔恰好停在实配区间末尾。任意两个任务分到的长度最多相差一份，也就是 8 项。这个结论保证了分配的元素数接近，不能用来保证所有核同时结束。
+
+现在把图中的 $N$ 改成 7，保持 $C=3$。这里只有一份，实际只启动一个任务。改成 0 就没有任务。这里上限 $C$ 只用来决定启动数，设备分工以 `GetBlockNum()` 读到的 $K$ 为准。假如另有调度限制，五份工作实际只启动两个任务，按两个任务分会得到 3、2 份。若仍按三个任务分，就会把最后那一份留给一个从未启动的任务。
+
+#### 4.6.3 核内每轮只向前走实际处理的长度
+
+固定一个核。从本核起点算起，已经处理了 $o$ 项，剩下 $L_b-o$ 项。一轮既不能超过 UB 的容量 $T$，又不能越过本核右端。全局起点 $g$、本轮搬算数 $m$、其中的有效数 $v$ 分别为
+
+$$
+g=s_b+o,\qquad m=\min(T,L_b-o),\qquad
+v=\min(m,N-g).
+$$
+
+这里每轮起点都落在有效区内，因为整条数组一共只补了不到一份，最后一份也至少含一个有效值。从 $o=0$ 开始，只要 $o<L_b$ 就做一轮，再令 $o$ 增加 $m$。$T$ 和 $L_b$ 都是 $A$ 的正倍数，因而每轮的 $m$ 也是正的整份，循环会前进且恰好停在 $L_b$。在本节的分配约定下，核函数只需要 $m$，图里另算 $v$ 帮助我们认出补齐区。
+
+回到图中把 $N$ 恢复为 37，只把 $C$ 从 3 改成 1。现在所有五份都交给核 0。请沿着循环开头的变量走一遍。
+
+| 轮号 | 核内偏移 $o$ | 剩余项数 | 搬算数 $m$ | 有效数 $v$ | 本轮读写区间 |
+|---:|---:|---:|---:|---:|---|
+| 0 | 0 | 40 | 16 | 16 | $[0,16)$ |
+| 1 | 16 | 24 | 16 | 16 | $[16,32)$ |
+| 2 | 32 | 8 | 8 | 5 | $[32,40)$ |
+
+*表4.6.3-1 一个任务分三轮处理 37 个有效元素*
+
+仍然是 16、16、8。先前是三个任务各一轮，现在是同一个任务依次处理三轮。只有后一种分法给了这个任务在两轮间重叠搬运和计算的机会。若最后一次搬入按 8 项，写回却照旧用 16 项，写出的区间会变成 $[32,48)$。前 37 项即使全对，也已经多写了 8 项。
+
+#### 4.6.4 从输出倒推，写出完整的 AbsDiff Kernel
+
+先把规模缩到 $N=8,C=1,T=8,B=1$。这样整个任务只有一轮，也没有补齐项。假如让你从空白开始写，可以先写出最后一行搬运需要的三个量，再沿数据来路往前补。
+
+1. **谁写回？** `CopyOut` 要把 `zL` 的 $m$ 项搬到 `zGm[offset]`，所以它必须从输出队列取出 `zL`，发出搬运后归还。
+2. **谁交出结果？** `Compute` 需要领一块 `zL`。它从两条输入队列取出 `xL` 和 `yL`，先减，再对差取绝对值，交出 `zL` 后归还两个输入。
+3. **谁交出输入？** `CopyIn` 分别领两块，按同一个 `offset` 和 `m` 发起两次搬入，然后把两块分别入队。
+4. **谁把三步串起来？** `Run` 先算本核起点和长度，绑定三段 GM，给队列留好空间，再对每轮依次调用这三个函数。入口 `abs_diff` 为当前任务建立 `TPipe` 和计算对象。
+
+把这四步按下面的形式接起来，就是本章的完整设备端。第一次读可以先从最下面的 `abs_diff` 进入 `Run`，暂时跳过 `private` 下面的实现。第二次再跟着一轮数据进入三个成员函数。
+
+```cpp
+#include "kernel_operator.h"
+#include <cstdint>
+
+constexpr uint32_t kAlignBytes = 32;
+constexpr uint32_t kUnit = kAlignBytes / sizeof(float);
+
+constexpr int kQueueDepth = 1;
+constexpr uint32_t kExtraUnit = 1;
+
+class AbsDiffKernel {
+public:
+  __aicore__ inline AbsDiffKernel() {}
+
+  __aicore__ inline void Run(GM_ADDR x, GM_ADDR y, GM_ADDR z, uint32_t units,
+                             uint32_t tile, uint32_t buffers,
+                             AscendC::TPipe &pipe) {
+    const uint32_t b = static_cast<uint32_t>(AscendC::GetBlockIdx());
+    const uint32_t k = static_cast<uint32_t>(AscendC::GetBlockNum());
+    const uint32_t q = units / k;
+    const uint32_t r = units % k;
+    // 前 r 个核各多一份。排在本核之前的核共多取了 min(b, r) 份。
+    const uint32_t start = kUnit * (b * q + (b < r ? b : r));
+    const uint32_t count = kUnit * (b < r ? q + kExtraUnit : q);
+    xGm.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(x) + start, count);
+    yGm.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(y) + start, count);
+    zGm.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(z) + start, count);
+
+    // 队列深度始终为 1。单双缓冲由每条队列分配的块数决定。
+    const uint8_t num = static_cast<uint8_t>(buffers);
+    const uint32_t bytes = tile * sizeof(float);
+    if (!pipe.InitBuffer(xQueue, num, bytes) ||
+        !pipe.InitBuffer(yQueue, num, bytes) ||
+        !pipe.InitBuffer(zQueue, num, bytes)) {
+      return; // 未写入的输出会保留 Host 设置的哨兵。
+    }
+
+    // offset 相对于本核的起点，全局下标为 start + offset。
+    for (uint32_t offset = 0; offset < count;) {
+      const uint32_t remaining = count - offset;
+      const uint32_t m = tile < remaining ? tile : remaining;
+      CopyIn(offset, m);
+      Compute(static_cast<int32_t>(m));
+      CopyOut(offset, m);
+      offset += m; // 尾块仍是整份，不能按 tile 搬到相邻核的区间。
+    }
+  }
+
+private:
+  __aicore__ inline void CopyIn(uint32_t offset, uint32_t m) {
+    auto xL = xQueue.AllocTensor<float>();
+    auto yL = yQueue.AllocTensor<float>();
+    AscendC::DataCopy(xL, xGm[offset], m);
+    AscendC::DataCopy(yL, yGm[offset], m);
+    xQueue.EnQue(xL);
+    yQueue.EnQue(yL);
+  }
+
+  __aicore__ inline void Compute(int32_t m) {
+    auto xL = xQueue.DeQue<float>();
+    auto yL = yQueue.DeQue<float>();
+    auto zL = zQueue.AllocTensor<float>();
+    AscendC::Sub(zL, xL, yL, m);
+    // 两条向量指令有先写后读依赖。Abs 在同型、同址的整个结果上原地计算。
+    AscendC::PipeBarrier<PIPE_V>();
+    AscendC::Abs(zL, zL, m);
+    zQueue.EnQue(zL);
+    xQueue.FreeTensor(xL);
+    yQueue.FreeTensor(yL);
+  }
+
+  __aicore__ inline void CopyOut(uint32_t offset, uint32_t m) {
+    auto zL = zQueue.DeQue<float>();
+    AscendC::DataCopy(zGm[offset], zL, m);
+    zQueue.FreeTensor(zL);
+  }
+
+  AscendC::GlobalTensor<float> xGm, yGm, zGm;
+  AscendC::TQue<AscendC::TPosition::VECIN, kQueueDepth> xQueue, yQueue;
+  AscendC::TQue<AscendC::TPosition::VECOUT, kQueueDepth> zQueue;
+};
+
+extern "C" __global__ __aicore__ void abs_diff(GM_ADDR x, GM_ADDR y, GM_ADDR z,
+                                               uint32_t units, uint32_t tile,
+                                               uint32_t buffers) {
+  KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+  AscendC::TPipe pipe;
+  AbsDiffKernel kernel;
+  kernel.Run(x, y, z, units, tile, buffers, pipe);
+}
+```
+
+**先看入口中对象的生命周期。** `extern "C"` 约定入口的链接方式，`__global__ __aicore__` 标出设备入口，`KERNEL_TYPE_AIV_ONLY` 指定这一实现只用矢量核。入口先创建 `pipe`，再创建持有队列的 `kernel`，退出时按相反顺序销毁，保证使用队列期间 `pipe` 一直存在。`TPipe &pipe` 让 `Run` 使用入口已经建立的对象。带 `__aicore__ inline` 的成员函数也在设备上执行。
+
+**再看核 2 的第一条地址。** 代入 $U=5,K=3,b=2$，`q` 为 1，`r` 为 2。条件表达式 `b < r ? b : r` 取 2，得到 `start` 为 32，`count` 为 8。三个地址都在转成 `float *` 以后前进 32 个元素，也就是 128 B。绑定后，`xGm[0]` 已经对应原数组的 `x[32]`。若再写成 `xGm[start + offset]`，第一次就会读到全局下标 64，超出 40 项的分配。`SetGlobalBuffer` 声明了视图的范围，还需要程序自己保证访问合法。
+
+**最后沿着槽 4 查收结果。** 核 2 也为每条队列分一块 64 B 的缓冲，但 `remaining` 只有 8，`m` 就取 8。两次 `DataCopy` 各读 32 B，`Sub` 和 `Abs` 都只处理前八槽，最后写回 32 B。槽 4 的结果去往全局下标 36，紧接着三个槽的零也写回去。自此 `offset` 为 8，恰好等于 `count`，任务结束。
+
+这段代码把输入和输出的交接交给队列，在两条有依赖的矢量指令之间显式等待。若 `InitBuffer` 返回失败，本核提前返回，没有写出的区间保留哨兵。这个 `return` 不会给 Host 返回一份详细的设备错误报告。因此 Host 既要核对资源预算和运行时状态，也要检查输出。
+
+#### 4.6.5 给同一个入口配一段 Host 启动代码
+
+写完核函数，回过头检查它信任了哪些条件。它直接拿任务数做除法，相信 `tile` 是一个能装入 UB 的正整份，还把 `buffers` 转成了 `uint8_t`。这些条件要在 Host 上、申请内存和启动之前确认。图中的四个输入都取整数，范围如下。
+
+| 量 | 本章范围 | 为什么要在启动前检查 |
+|---|---|---|
+| $N$ | 0 到 4194304 | 空输入单独返回，上限约束地址计算和定位用例 |
+| $C$ | 1 到 32 | 非空时要能分给至少一个任务，实际还要符合设备限制 |
+| $T$ | 8 到 4096，且为 8 的倍数 | 保证每轮能前进、连续搬运不截短，并限制每块容量 |
+| $B$ | 1 或 2 | 明确每条队列分几块，再检查合计所需 UB |
+
+*表4.6.5-1 本章分核图与 Host 共用的输入范围*
+
+这些上限用于教学，实际可用核数、片上容量和同步资源还要查目标平台。下面的 Host 代码和上面的 Kernel 共用 `kUnit`。先假定调用方已经检查形状、类型和布局，且传入的是能用 `uint32_t` 表示的非负整数。若来自更宽的类型或文本，要先排除负数、小数、解析错误和溢出，再转换。
+
+```cpp
+#include <algorithm>
+
+constexpr uint32_t kEmptyLength = 0;
+constexpr uint32_t kMaxElements = 4194304;
+constexpr uint32_t kMinTasks = 1;
+constexpr uint32_t kMaxTasks = 32;
+constexpr uint32_t kMaxTile = 4096;
+constexpr uint32_t kSingleBuffer = 1;
+constexpr uint32_t kDoubleBuffer = 2;
+
+struct Layout {
+  uint32_t n, units, physical, blocks, tile, buffers;
+};
+
+enum class PlanState { Invalid, Empty, Ready };
+
+PlanState MakeLayout(uint32_t n, uint32_t cores, uint32_t tile,
+                     uint32_t buffers, Layout &layout) {
+  if (n > kMaxElements || cores < kMinTasks || cores > kMaxTasks ||
+      tile < kUnit || tile > kMaxTile || tile % kUnit ||
+      (buffers != kSingleBuffer && buffers != kDoubleBuffer)) {
+    return PlanState::Invalid;
+  }
+  if (n == kEmptyLength) {
+    return PlanState::Empty;
+  }
+  const uint32_t units = (n + kUnit - 1) / kUnit;
+  layout = {n, units, units * kUnit, std::min(cores, units), tile, buffers};
+  return PlanState::Ready;
+}
+```
+
+`Invalid` 表示拒绝这次请求，`Empty` 表示成功得到空结果。只有 `Ready` 才能继续用 `layout` 申请资源。按 4.2 的顺序准备一条流、三个主机缓冲和三个设备缓冲，每个缓冲至少能放 `layout.physical` 个 FP32。主机上的 `x`、`y` 前 $N$ 项放好真实输入。接下来这段函数负责补零、预置输出、复制、启动、等待和回读一次。它借用这些资源，释放仍由创建者负责。
+
+```cpp
+#include "acl/acl.h"
+
+constexpr float kInputPadding = 0.0F;
+constexpr float kOutputSentinel = -1.0F;
+
+struct HostBuffers {
+  float *x, *y, *z;
+};
+
+struct DeviceBuffers {
+  uint8_t *x, *y, *z;
+};
+
+struct RunStatus {
+  aclError transfer = ACL_SUCCESS;
+  aclError submit = ACL_SUCCESS;
+  aclError wait = ACL_SUCCESS;
+};
+
+RunStatus RunOnce(const Layout &p, HostBuffers h, DeviceBuffers d,
+                  aclrtStream stream) {
+  const size_t bytes = p.physical * sizeof(float);
+  std::fill(h.x + p.n, h.x + p.physical, kInputPadding);
+  std::fill(h.y + p.n, h.y + p.physical, kInputPadding);
+  std::fill(h.z, h.z + p.physical, kOutputSentinel);
+
+  RunStatus status;
+  auto upload = [bytes](uint8_t *dst, const float *src) {
+    return aclrtMemcpy(dst, bytes, src, bytes, ACL_MEMCPY_HOST_TO_DEVICE);
+  };
+  status.transfer = upload(d.x, h.x);
+  if (status.transfer != ACL_SUCCESS) {
+    return status;
+  }
+  status.transfer = upload(d.y, h.y);
+  if (status.transfer != ACL_SUCCESS) {
+    return status;
+  }
+  status.transfer = upload(d.z, h.z);
+  if (status.transfer != ACL_SUCCESS) {
+    return status;
+  }
+
+  abs_diff<<<p.blocks, nullptr, stream>>>(d.x, d.y, d.z, p.units, p.tile,
+                                          p.buffers);
+  status.submit = aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+  status.wait = aclrtSynchronizeStream(stream);
+  if (status.submit == ACL_SUCCESS && status.wait == ACL_SUCCESS) {
+    status.transfer =
+        aclrtMemcpy(h.z, bytes, d.z, bytes, ACL_MEMCPY_DEVICE_TO_HOST);
+  }
+  return status;
+}
+```
+
+拿图中的默认值逐项代入。`MakeLayout` 产生的六个字段依次是 37、5、40、3、16、1。`upload` 是 Host 上的小函数，记住了每次复制的 160 B。前两次把带补零的两条曲线送进 GM，第三次把哨兵送到输出区。三重尖括号里的 `p.blocks` 是 3，三个地址后面传的却是 5、16、1。用这三个数再读一遍设备入口，就能对上单位数、块容量和缓冲块数。
+
+`RunStatus` 分别保留复制、提交和等待的检查结果，未发生错误的字段初值为 `ACL_SUCCESS`。任何一次上传失败都会在启动前返回。启动之后，即使提交检查报错也尝试等待，只有提交和等待都成功才回读。调用方应先查三项状态，等待失败时按 4.2 的办法确认在途任务的状态。三项全成功才有资格核对 `h.z` 的全部 $P$ 项，数值通过后再交付前 $N$ 项。
+
+**试改一个量**　把图中的 $T$ 改成 10，输入应被拒绝。若放行，首轮请求 40 B 却只能按整份搬到 32 B，下一轮偏移若还前进 10 项，中间就漏了两个输入。再想想扩大 $N$ 上限会怎样。`n + kUnit - 1`、`units * kUnit` 和起点乘法都依赖当前范围。推广到超大张量时，要在相加、相乘之前就换成足够宽的类型，并在传给较窄的接口前检查范围。
+
+#### 4.6.6 短块和补齐一定在同一个核吗
+
+最后换一组数，$N=129,C=4,T=16,B=1$。先不看图，算出 $U=17,P=136,K=4$。十七份先均分，每核四份，还余一份给核 0。核 0 因此多做一轮。最后七个补齐位置会落到哪一轮？
+
+| 核号 | GM 区间 | 各轮搬算项数 | 末轮的有效项与补齐项 |
+|---:|---|---|---|
+| 0 | $[0,40)$ | 16、16、8 | 8 项有效，没有补齐 |
+| 1 | $[40,72)$ | 16、16 | 16 项有效，没有补齐 |
+| 2 | $[72,104)$ | 16、16 | 16 项有效，没有补齐 |
+| 3 | $[104,136)$ | 16、16 | 9 项有效，7 项补齐 |
+
+*表4.6.6-1 129 项分配后各核的最后一轮*
+
+在图中先选核 0 的第 2 轮，再选核 3 的第 1 轮。核 0 处理 $[32,40)$，是短块却全都有效。核 3 处理 $[120,136)$，装满了一整块，只有 $[120,129)$ 是真数据。若代码只在 `m < tile` 时才检查逻辑尾部，恰好会错过这一轮。
+
+**合上代码再推一次**　下标 119 和 120 是否要找两个核？二者都在核 3。前者是第 0 轮的槽 15，后者是第 1 轮的槽 0。两轮的 GM 起点相差 16 个元素，复用的 UB 却都从槽 0 开始。如果前 120 项都对，偏偏从下标 120 开始出错，下一步就该查这一次换轮。
+
+### 4.7 从第一个错误反查哪一轮
+
+129 个温度点，前 120 项都对，下标 120 却还留着初始化的 $-1$。最后 9 个温度点都丢了吗？先别看公式，想想上一节分给核 3 的两轮工作。若第二轮照常计算，却把结果写回第一轮的地址，最先看到错误的下标还会是 120 吗？
+
+[图4.7-1 绝对差与首错定位](resources/chapter4/chapter4.7-absdiff_debug.html)
+
+先保留图中的 129 项定位数据和下标 120。没有故障时，连同 7 个补齐位置，136 项都应通过。依次试试漏写、重复读本核首块、漏做 `Abs`。三次故障只加在核 3 的第 1 轮，**首错都在 120，实值却各不相同**。把观察点移到 119，再移回 120，找出哪一步开始不同。复位后切到温度数据，核对下标 1 能否从 $-3$ 变回 $3$。
+
+图中按 FP32 推演搬入以后的算术，比较完成后才反查核与轮次。这里的「首错」指按全局下标从小到大找到的第一个不一致。四个核可以并发执行，单看下标看不出谁先完成。
+
+#### 4.7.1 怎样让一个错值说出它从哪里来
+
+假如两条输入全填 1，每个输出都该是 0。让核 3 重读核 0 的输入，答案仍然是 0。我们希望每个有效位置有一个独特的答案，还希望差值有正有负，能检出漏掉的绝对值。图中给下标 $i$ 选了这样一对数。
+
+$$
+t_i=\frac{i+1}{65536},\qquad x_i=2t_i,\qquad
+y_i=\begin{cases}3t_i & i\ \text{为偶数}\\ t_i & i\ \text{为奇数}\end{cases}
+$$
+
+偶数位的差为 $-t_i$，奇数位为 $t_i$。取绝对值后，可以从任一正确的有效值 $z$ 倒推下标 $65536z-1$。把表中每个数都乘上 65536，运算就可以在纸上用整数完成。
+
+| 下标 | 实测输入 | 预测输入 | 有符号差 | 应写回的绝对差 |
+| --- | ---: | ---: | ---: | ---: |
+| 104 | 210 | 315 | $-105$ | 105 |
+| 119 | 240 | 120 | 120 | 120 |
+| 120 | 242 | 363 | $-121$ | 121 |
+| 121 | 244 | 122 | 122 | 122 |
+| 128 | 258 | 387 | $-129$ | 129 |
+| 129 至 135 | 0 | 0 | 0 | 0 |
+
+*表4.7.1-1 核 3 的两轮中几个关键位置的数值，均已放大 65536 倍*
+
+为什么敢逐项要求相等？在本章的 $N\le 2^{22}$ 范围内，最大的整数系数不超过 $3\times 2^{22}<2^{24}$，能用 FP32 精确表示。分母是 2 的幂，缩放只移动二进制小数点。这些输入、减法结果和绝对值都落在可精确表示的数上。第 6.2 节会解释这里的 24 从哪里来。
+
+**让参考答案独立于核函数。** Host 顺着整段输出检查，无须知道有几个核、每轮搬了多少。如果把同一份分核循环复制到参考端，两边都漏掉最后一段，比较过程也可能跳过它。下面的 Host 片段沿用 4.6.5 的 `kInputPadding` 和 `kOutputSentinel`。函数返回首错下标，全部相同时返回区间右端 `physical`。
+
+```cpp
+constexpr float kLocationScale = 65536.0F;
+constexpr uint32_t kFirstNumerator = 1;
+
+uint32_t FirstMismatch(const float *z, uint32_t n, uint32_t physical) {
+  for (uint32_t i = 0; i < physical; ++i) {
+    const float expected =
+        i < n ? static_cast<float>(i + kFirstNumerator) / kLocationScale
+              : kInputPadding;
+    if (z[i] != expected) {
+      return i;
+    }
+  }
+  return physical;
+}
+```
+
+再想一步，若设备什么都不写，原来的输出碰巧全对怎么办？在预热完成并同步之后，把 Host 输出的 $P$ 项用 `std::fill(z, z + physical, kOutputSentinel)` 填成 FP32 的 $-1$，再送到设备输出区。按字节填成全 1 得不到这个浮点数。绝对差非负，留下的负一就是**哨兵**。每次定位只发一次，等它完成再回读并调用 `FirstMismatch`。连续发十次只读最后一次，前九次的漏写可能被覆盖。
+
+#### 4.7.2 先找写者，再区分读错、算错和写错
+
+把 $N=129,C=4,T=16,B=1$ 代入前一节。$U=17$，$K=4$，$q=4$，$r=1$。四个区间依次是 $[0,40)$、$[40,72)$、$[72,104)$、$[104,136)$。核 0 的最后一轮只有 8 项，全是有效值。核 3 的最后一轮有整整 16 项，其中只有 9 项有效。**短块和含补齐的块在这里分属两个核。**
+
+给定首错下标 $i$，先用 $s_b\le i<s_b+L_b$ 找核 $b$。再算核内下标 $d$、轮号 $j$ 和这轮张量里的元素槽位 $h$。
+
+$$
+d=i-s_b,\qquad j=\left\lfloor\frac{d}{T}\right\rfloor,\qquad h=d-jT
+$$
+
+对 $i=120$，$d=120-104=16$，所以是核 3、第 1 轮、槽 0。这里槽 0 指一块 `LocalTensor` 里的第一个元素。开两份缓冲时还要另记本轮拿到哪一块内存。核 3 的视图已经从 104 起算，读 `xGm[16]` 才能拿到全局的 `x[120]`，若再加一次 104 就超出了本核区间。
+
+| 下标 120 的实值 | 能推出什么 | 继续观察哪一处 |
+| --- | --- | --- |
+| $-1$ | 这个位置仍是哨兵 | 查循环是否进入第 1 轮，`CopyOut` 的目标是否为 `zGm[16]` |
+| $105/65536$ | 恰好是全局下标 104 的答案 | 查两路 `CopyIn` 是否仍从核内偏移 0 读，再看下标 121 是否也重复了下标 105 的值 |
+| $-121/65536$ | 数值恰好是本轮应得的有符号差 | 查 `Abs` 前后的值、`Sub` 到 `Abs` 的依赖以及输出入队位置 |
+
+*表4.7.2-1 同一首错下标的三种实值与下一处观察点*
+
+回到开头的问题。若把正确的第二轮覆盖到第一轮，原本应存 $105/65536$ 的位置会变成 $121/65536$，**首错会提前到 104**。若只漏掉第二轮的写回，104 至 119 都还正确。选中「重复读本核首块」后，先观察 104，再用「跳到首错」回到 120，对照两项的实际读取位置。读错与写错都可能让你看到一段重复数据，先看被重复的是哪一段。
+
+把观察点换成 121。漏做 `Abs` 时这一项仍然正确，因为差本来就为正。再看 128，这是最后一个有效项。若只有它错，先算本轮 $m=16,v=9$。把有效数 9 直接交给要求 32 B 对齐的连续搬运，只能搬到前 8 项，恰好停在下标 127。再对照补齐区是否也留着哨兵，就能缩小排查范围。
+
+#### 4.7.3 哪些输入能推翻一个看似正确的实现
+
+有个错误实现能通过刚才整套定位数据。试着只算 $x_i/2$，它根本没用到 $y_i$，却能精确得到 $t_i$，连补齐区也是零。切到图中的混合符号数据，取 $x=[-2,0,3,5]$，$y=[-2,4,-1,8]$。独立逐项求差得到 $[0,-4,4,-3]$，答案应是 $[0,4,4,3]$，错误实现在第一项就会给出 $-1$。这也说明哨兵只是线索，还要看计算过程才能确认漏写。
+
+交换两路输入，绝对差应保持不变。把两路都换成同一组有限小整数，结果应全为零。这两条关系便于生成更多对照，但若想辨认 `Sub` 的操作数顺序，还得看取绝对值之前的差。也可以只在分界点左右各放一个不同的非零值，让错位一眼可见。
+
+再回到图4.6-1，先在纸上预测启动数和末轮长度，逐行改变参数。小输入先用单缓冲，隔离分核问题后再换成双缓冲。表里列的是按本章契约应当出现的结果。
+
+| 要跨过的边界 | 怎么选输入 | 应看到什么 |
+| --- | --- | --- |
+| 空输入与一个对齐单位 | $C=4$，$N=0,1,7,8,9$ | 空输入不发任务，其余的 $K$ 依次为 1、1、1、2 |
+| 一整轮 | $C=1,T=16$，$N=15,16,17$ | 前两次只需一轮，17 项多出一轮，搬 8 项，只有 1 项有效 |
+| 刚好分完与有余数 | $C=3,T=16$，$N=23,24,25$ | 前两次各核 8 项，最后一次变为 16、8、8 |
+| 同一批数据改变分工 | $N=37,T=16$，$C$ 从 1 改到 3 | 单核三轮变成三核各一轮，全部 40 项的期望不变 |
+| 反复复用缓冲 | $N=4097,C=3,T=64$，分别取 $B=1,2$ | 每核 1368 项，各 22 轮，最后 7 个补齐位置都应为零 |
+| 范围和单位 | 先试 $N=4194304$，再改为 $4194305$。恢复合法值后，分别试 $N=-1$、$C=0$、$T=10$，每次只改一项 | 上限合法，超出范围或未对齐的参数应明确报错 |
+
+*表4.7.3-1 在分核、分轮和参数边界的两侧选择输入*
+
+图4.6-1 的 $B$ 下拉框只提供 1 和 2。另看 4.6.5 的 Host 参数校验，假设调用者直接传入 $B=3$，其余参数合法，`MakeLayout` 应在启动前返回 `PlanState::Invalid`。
+
+图4.6-1 能核对覆盖和长度。要检验真实的缓冲复用，还得逐次对照设备回读的数据。对随机输入，保留种子和首次失败的两路原值。特意放入彼此很近的数、相差几个数量级的数，别让所有点都满足同一个比例关系。
+
+#### 4.7.4 一个点超差，整批就失败吗
+
+换成普通小数，先把两路输入舍入到设备真正接收的类型，再提升到更高精度计算数学参考。若想追问偏差在哪一步出现，可以另算一遍每步都按目标类型舍入的结果。例如两个原始数进入 FP32 后已经相等，设备减出零，直接拿舍入前的差来验收就会把输入误差算到减法头上。
+
+对有限数，常用下式判断实值 $a$ 与参考值 $g$ 是否足够接近。
+
+$$
+\lvert a-g\rvert\le \mathrm{atol}+\mathrm{rtol}\,\lvert g\rvert
+$$
+
+假设绝对容差为 $0.001$、相对容差为 $0.01$。当 $g=0$，右边只有 $0.001$。当 $g=100$，允许的差变成 $1.001$。选容差要考虑输入类型、运算顺序、累计长度和业务允许的误差。NaN 的位置、无穷的符号、是否区分正负零和怎样处理次正规数，都应单独约定。
+
+**单项判定和整批判定可以有两道门槛。** [队列 Add 的校验例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/00_introduction/01_add/add_tpipe_tque/scripts/verify_result.py)比较两组各 16384 项的 FP32 数，逐项用 $10^{-5}+10^{-4}\lvert g\rvert$ 作门限，整批又允许至多 $10^{-4}$ 的项超差。假设这里的下标 2050 参考值为 10，实值约为 10.002。差约为 $0.002$，超过 $0.00101$。这是一组另取的数据，和图4.3-1 的基础 Add 输入不同。
+
+| 超差项数 | 实际比例 | 保留四位小数的显示 | 按未舍入比例判定 |
+| ---: | ---: | ---: | --- |
+| 1 | $1/16384\approx 0.0000610$ | `0.0001` | 通过 |
+| 2 | $2/16384\approx 0.0001221$ | `0.0001` | 失败 |
+
+*表4.7.4-1 日志中相同的四位小数可以对应相反的结论*
+
+因此日志既能列出下标 2050 超差，又能报告整批通过。先核对两边的长度，再看超差下标、计数和未舍入的比例。本节定位集要求所有 $P$ 项精确相等，哪怕只有一个位置留下哨兵也要追查。
+
+#### 4.7.5 同步才报错，或数值全对，怎样继续查
+
+假如没有一项可以比较，只知道 `aclrtSynchronizeStream` 失败了，还能沿着 120 往下查吗？先确认这次回读是否可信。异步提交返回时，设备可能还在处理先前的任务。同步处观察到的错误可能来自更早的一次启动。
+
+```mermaid
+flowchart LR
+    A["一次调用"] --> B{"已确认完成？"}
+    B -->|否| C["找最早的失败调用"]
+    B -->|是| D{"逐项相同？"}
+    D -->|否| E["首错反查核与轮"]
+    D -->|是| F["核对访问范围"]
+    E --> G["分段观察读、算、写"]
+    G --> F
+```
+
+*图4.7.5-1 从一次调用的完成状态选择排查入口*
+
+**先缩小异步范围。** 保留设备、流、输入形状和最早的错误码，先只留一次目标调用，在同一条流上等它完成。按[运行时错误码说明](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/acldevg/runtime_doc_dev_0042.html)，`aclrtGetLastError` 读取后会重置相应的错误状态，后查到的值未必是第一次错误。提交成功也只能说明当时没报提交错误。若流同步失败，记录该次失败，按运行环境的约定确认在途任务状态。连设备同步也失败时，停止继续提交，不回读结论，不抢先释放或复用相关地址，由持有设备上下文的一方处理故障。即使随后确认任务已经结束，原先的同步错误也应保留。
+
+**能回读时，只追一轮。** 单核正确而多核出错，先对照每个核的起点、长度和实际启动数。只有双缓冲出错，先画出每轮取到和归还的内存块。用[CPU 域调试](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0073.html)可以跟踪 `b`、`offset`、`m`，在纸上也能复算区间。要观察设备实际读到什么，在[NPU 域调试](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0075.html)中只看核 3、第 1 轮。以表4.7.1-1 的放大倍数为准，搬入后应看到 242 和 363，减后应是 $-121$，取绝对值后应是 121。若三处都对，再看输出入队与写回地址。使用 `printf` 或 `DumpTensor` 时要等生产者写完，在视图释放或原地覆盖前观察。调试输出会影响时序，测性能前要去掉。
+
+**数值都对，仍要算末地址。** 回到 37 项、三核的例子。物理输出有 40 个 FP32，共 160 B。核 2 从字节 128 开始，若将最后的 $m=8$ 错写成 $T=16$，一次请求就是 $[128,192)$，超出 32 B。前 37 项甚至全部 40 项都可能恰好正确。若调用方只给 37 项，合法的最后一段更短，只有 $[128,148)$。检查两路读和一路写时，各用自己的实际分配作比较。
+
+看 [msSanitizer 内存检测](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/devaids/optool/docs/zh/user_guide/mssanitizer_user_guide.md)报告时，先找第一条异常的读写方向、地址、大小、核号和调用位置，减去该张量的基址后复算上面的区间。快速模式只覆盖特定 GM 搬运异常，全量检测还需满足[插桩要求](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/devaids/optool/docs/zh/user_guide/compile_option_config.md)。未支持的检查记作未覆盖。保护区可以发现部分越界写，单纯越界读可能不改动它。两核写同一段合法地址也可能没有越界报告，仍要检查写区间是否互斥。
+
+**自检**　若 129 项全部正确，下标 129 至 135 仍为 $-1$，能否通过？在自管 $P$ 项的约定下不能通过，核 3 的最后一轮还欠 7 次元素写入。换成只给 $N$ 项的外部张量，根本不能去读取这 7 个位置。先说清谁承诺了多少空间，再判断哪一次访问出了问题。
+
+### 4.8 双缓冲值得开吗
+
+把 37 项分给三个核，每核只算一轮。这时再给每条队列一块内存，哪一轮会用上它？先预测改成单核四轮会有什么不同。还可以想一想，若一组数据有四次都更快，第五次却慢很多，你会保留这个改动吗？
+
+[图4.8-1 单双缓冲与性能对照](resources/chapter4/chapter4.8-absdiff_pipeline.html)
+
+先看流水。每轮容量固定为 16，四轮时把缓冲份数从 1 切到 2，再在「跟踪一轮」中选第 2 轮，观察它能在何时复用第 0 轮的输入槽。每核三队列应从 192 B 增至 384 B。完全串行耗时 40 个假设时间单位，理想重叠可缩到 25。再选一轮，两种估算都为 10。
+
+再看图中的性能对照。保留默认的两组微秒样本，先比均值，再比中位数。试把候选组里的 72 改成 32，观察哪一个统计量保持不变，随后恢复原样。**两部分是独立的假设情境。** 前半的时间单位不能换算成微秒，后半的数据也不能证明某种缓冲设置在设备上更快。
+
+#### 4.8.1 第一笔账，每核有几轮，UB 还有多少
+
+核 $b$ 分到 $L_b$ 项，每轮容量为 $T$，要做 $J_b=\lceil L_b/T\rceil$ 轮。两个输入队列和一个输出队列各有 $B$ 块，每块能放 $T$ 个 FP32，故每核队列占用为
+
+$$
+S_{\mathrm{queue}}=3BT\times 4\ \mathrm{B}
+$$
+
+核 2 分到 8 项也要按容量 16 给队列留空间。对 37 项，图4.6-1 中的三核分法使 $J_0=J_1=J_2=1$，第二份内存没有下一轮可服务。改成一个核，$L_0=40$，轮长依次为 16、16、8，才有机会让相邻两轮重叠。这样同时改变了并行度，不能拿两次总耗时之差直接归功于双缓冲。
+
+换一个足够长的输入。设 $N=P=4194304$，实际启动 $K=8$ 个任务，每核 $524288$ 项。用每核项数除以 $T$，再用上式计算空间。
+
+| $T$（项） | $B$（份） | 每核轮数 | 每核三队列 |
+| ---: | ---: | ---: | ---: |
+| 256 | 1 | 2048 | 3 KiB |
+| 256 | 2 | 2048 | 6 KiB |
+| 2048 | 2 | 256 | 48 KiB |
+| 4096 | 2 | 128 | 96 KiB |
+
+*表4.8.1-1 同一大输入下容量、缓冲份数与每核轮数*
+
+取 $T=2048,B=2$，再给中间量留一份同长 FP32 缓冲，要加 $2048\times4=8192$ B，共 56 KiB。若中间量也各轮交替用两份，合计就到 64 KiB。算总量时列出同一时刻仍需保留的每份内存，分别按要求对齐，再加上其他队列、`TBuf` 和高阶接口的临时空间。还要核对平台可用 UB、队列和事件资源。表中的 96 KiB 只是一个配置的申请量。
+
+#### 4.8.2 第二笔账，哪一段时间能藏起来
+
+假设搬入、矢量计算、搬出分别要 3、5、2 个时间单位。第一轮的数据得先到，算完才能写出，最早也得等到 $3+5+2=10$。第二轮可以在第一轮计算时搬入，但和第一轮用的是同一条计算流水，开始计算不能早于时刻 8。若数据已就绪，第二轮将在时刻 15 写完。
+
+| 轮号 | 各队列采用的槽 | 搬入 MTE2 | 计算 Vector | 搬出 MTE3 |
+| ---: | --- | --- | --- | --- |
+| 0 | 甲 | $[0,3)$ | $[3,8)$ | $[8,10)$ |
+| 1 | 乙 | $[3,6)$ | $[8,13)$ | $[13,15)$ |
+| 2 | 甲 | $[8,11)$ | $[13,18)$ | $[18,20)$ |
+| 3 | 乙 | $[13,16)$ | $[18,23)$ | $[23,25)$ |
+
+*表4.8.2-1 两份缓冲下满足复用依赖的一种理想排法，时间为假设单位*
+
+用手指沿着时刻 8 往下看。第 0 轮在搬出结果，第 1 轮在计算，第 2 轮开始搬入。第 2 轮为何没有在时刻 6 就搬入？甲输入槽里还有第 0 轮计算要读的数，到时刻 8 才能复用。此时搬出在读甲输出槽，两者分属不同的队列。到第 2 轮要写甲输出槽时，第 0 轮已经搬完了。
+
+在各轮等长、资源独立、带宽足够且依赖允许的假设下，第一轮之后的完成间隔至少由最慢的一段决定。这个例子给出 $J\ge1$ 轮的两个参照值。
+
+$$
+t_{\mathrm{串行}}=10J,\qquad
+t_{\mathrm{理想}}=10+(J-1)\max(3,5,2)
+$$
+
+代入四轮是 40 和 25。单缓冲也可能在旧结果搬出时提前读下一轮输入。双缓冲给了相邻两轮不同的地址，若搬运争用带宽，或者同步点让所有流水都在等，仍达不到理想值。要判断能否重叠，先找每块的最后一个读者，再看[双缓冲原理](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0090.html)和[队列的实际分配](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0110.html)。
+
+#### 4.8.3 少搬多少数据，用哪段时间来除
+
+把同一个 AbsDiff 拆成两步。第一步做 `Sub`，从 GM 读入 $x,y$，把差 $d$ 写回。第二步做 `Abs`，读回 $d$ 再写出 $z$。如果都按补齐后的 $P$ 项处理，访问量可以逐项相加。
+
+| 计算路径 | GM 读取 | GM 写入 | 逻辑读写总字节数 |
+| --- | --- | --- | ---: |
+| 分步求差 | $x,y$ | $d$ | $12P$ |
+| 分步取绝对值 | $d$ | $z$ | $8P$ |
+| 两步合计 | $x,y,d$ | $d,z$ | $20P$ |
+| 融合，差留在 UB | $x,y$ | $z$ | $12P$ |
+
+*表4.8.3-1 两步与融合路径在 GM 一侧发起的逻辑访问量*
+
+融合省去 $8P$ 字节，按两步的访问量算少了 $40\%$。缓存可能已经接住部分中间数据，框架也可能已经融合了这两步。要验证实际收益，先确认基线中确有两次调用，比较同一段输入到同一份可用输出所花的时间。只挑分步路径中较慢的一个任务来比，会漏掉另一个任务。
+
+**先说清时间从哪儿算起。** 同一段程序，下面三种计时能回答不同的问题。
+
+| 想知道什么 | 从哪里开始，到哪里结束 | 容易误读的地方 |
+| --- | --- | --- |
+| 用户实际等多久 | Host 输入可用，到结果能交给下游 | 说明是否包括排队、分配、传输、连续化和同步，首次初始化单列 |
+| 连续提交一批的平均成本 | 预热已同步、即将正式提交，到这批最后一次同步完成，再除以调用次数 | 包含 Host 提交与等待，仅量启动语句会漏掉异步执行 |
+| 设备上一次任务用多久 | 从目标任务记录取 `Task Duration(us)` | 含调度、设备执行和结束响应，不能当成纯 Vector 指令时间 |
+
+*表4.8.3-2 端到端时间、同步批均时间和设备任务耗时的边界*
+
+例如一批 50 次调用，提交到同步结束共 $2100\,\mu\mathrm{s}$，批均为 $42\,\mu\mathrm{s}$。它允许 Host 提交与设备处理前一任务重叠。把每次调用都改成提交后立刻等待，会改变这段时间，不能把两种批均混在一起。
+
+对一次融合调用，记所选口径下的正耗时为 $t_{\mu s}$，数值单位是微秒。两读一写每项共 12 B。按十进制 GB/s 计算，微秒转秒要乘 $10^{-6}$，字节转 GB 要除以 $10^9$。用数据量除以耗时，分母中的换算因子就是 $10^9\times10^{-6}=1000$。例如 $N=1\,048\,576$ 时，有效访问量为 $0.012582912\,\mathrm{GB}$。若耗时为 $40\,\mu\mathrm{s}=0.00004\,\mathrm{s}$，有效带宽就是 $314.5728\,\mathrm{GB/s}$。
+
+$$
+\text{有效带宽}=\frac{12N}{1000\,t_{\mu s}},\qquad
+\text{含补齐的逻辑访问速率}=\frac{12P}{1000\,t_{\mu s}}
+$$
+
+若只问每秒完成多少十亿个有效元素，分子换成 $N$。对 $N=37$，两种字节数分别为 444 B 和 480 B。多搬的 36 B 没有交付给调用者，不能算进有效带宽。要判断实际片外流量，还得看对应存储层的计数器。
+
+#### 4.8.4 从任务明细读到 P50 和 P90
+
+假设有人递给你一份性能报告，说里面有 10 次预热和 50 次正式调用。能否从第 11 行开始取 50 个数？先读下面这份缩小的假设明细。为了方便手算，只预热一次，正式发两次，已知目标在设备 0、流 3 上，实际 $K=4$。
+
+| 设备与流 | 任务 | 开始时间（微秒） | 耗时（微秒） |
+| --- | --- | ---: | ---: |
+| 0，3 | 输入复制 | 20 | 12 |
+| 0，3 | `abs_diff`，矢量任务 | 40 | 68 |
+| 0，7 | 其他矢量任务 | 50 | 90 |
+| 0，3 | 重置输出 | 112 | 6 |
+| 0，3 | `abs_diff`，矢量任务 | 124 | 40 |
+| 0，3 | `abs_diff`，矢量任务 | 170 | 41 |
+| 0，3 | 回读 | 216 | 12 |
+
+*表4.8.4-1 混有预热、其他流和复制任务的假设明细*
+
+先圈出三条目标记录，按开始时间排成 40、124、170。第一条是预热。留下的耗时为 40、41。两次开始时间相差 46，里面还夹着上一次结束到下一次开始的 6 微秒。拿开始时间差代替任务耗时，就把空隙也加进去了。另一条流虽不进入统计，仍可能与本任务争用资源。
+
+拿到真实的 [op_summary 任务明细](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/devaids/Profiling/atlasprofiling_16_0067.html)，可以按相同顺序读表。
+
+1. 核对设备、流、任务类型、Kernel 名和启动规模。名称带前后缀或显示为空时，结合时间线和调用次数确认。排除初始化、复制及其他调用，保留原始顺序可供回查。
+2. 按目标记录的 `Task Start Time(us)` 升序排。若预期 10 次预热加 50 次正式调用，先验证确有 60 条且每次启动只对应一条目标记录。若对不上，查是否采集缺失、混入别的批次或一次调用拆成了多个任务。空报告不能记成零耗时。
+3. 只在对应关系确认后去掉前 10 条，再取余下 50 条 `Task Duration(us)`。先按耗时排序再删前 10 条，会删掉最快的样本。保留时间戳，方便回查异常发生时设备还在做什么。
+
+**怎样描述这 50 个数？** P50 是中位数，P90 描述分布靠慢的一端。这里约定采用含端点的线性插值法。将 $n$ 个正式耗时从小到大记作 $a_0,\ldots,a_{n-1}$，对分位数 $p$ 算位置 $u=(n-1)p$。若落在两个下标之间，就按小数部分在两项间插值。50 项的 P50 位于下标 24 与 25 正中间，P90 位于 44 与 45 之间，向后一项走十分之一。
+
+回到图4.8-1。设 $N=P=1048576$，下面只保留五个正式样本学习读数，均为假设微秒数。
+
+| 配置 | 按时间先后记录的耗时 | 均值 | P50 | P90 | 按 P50 算的有效带宽 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 基线 | 40、41、39、40、40 | 40 | 40 | 40.6 | 314.57 GB/s |
+| 候选 | 32、31、33、32、72 | 40 | 32 | 56.4 | 393.22 GB/s |
+
+*表4.8.4-2 同均值的两组假设样本，P90 采用线性插值*
+
+候选排序后为 31、32、32、33、72。P90 的位置为 $4\times0.9=3.6$，所以取 $33+0.6(72-33)=56.4$。把 72 临时改为 32，均值降到 32，中位数仍为 32。图上改这个数是为了观察统计量的反应，真实报告中要保留这次慢调用。
+
+每次有效访问 $12\times1048576=12582912$ B，恰好 12 MiB。用两个中位数代入上节公式，就得到两组配置各自的带宽。典型调用的加速比和耗时降幅还要分开算。
+
+$$
+\text{加速比}=\frac{40}{32}=1.25,\qquad
+\text{耗时降幅}=\frac{40-32}{40}=20\%
+$$
+
+若事先约定「典型耗时下降，P90 也不恶化」，这组候选暂时不能通过。五个样本很容易受一次干扰影响，还不足以估计稳定的尾部表现。下一步应对照 72 微秒所在的时间线，交替按基线在前、候选在前的顺序多测几批，比较各批分位数和波动范围。若差距还小于同一配置自己的波动，结论就是尚无稳定收益。
+
+#### 4.8.5 看见流水很忙，怎样确认慢在哪里
+
+AbsDiff 每项读写 12 B，只做一次减法和一次取绝对值，很容易让人先怀疑搬运。怎样推翻这个猜测？先借用 Roofline 的思路。若一段工作有 $W$ 份运算、经过某层存储的字节数为 $Q$，在对应的可持续计算速率 $F$ 和带宽 $H$ 下，即使两者完美重叠，时间也受较慢的一项约束。
+
+$$
+t\ge \max\left(\frac{W}{F},\frac{Q}{H}\right)
+$$
+
+用相近读写比例、同类型的大块连续访存作带宽参照。若估的是片外带宽，分子也要用片外流量。反复访问同一组地址可能命中 L2，不能把 $12P$ 当作每次都经过片外存储的字节数。计算侧也要找对应的 Vector 运算速率，不能套用 Cube 的矩阵乘峰值，或把 `Abs` 直接计成一次乘加。
+
+第一轮时间比较回答「有没有变快」。再按[单算子性能调优指南](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_00059.html)读一份针对单次调用的详细报告，问「为什么」。采集不同指标可能重放任务，也会引入额外开销。验收耗时仍回到第一轮的同一口径。
+
+| 先看哪份信息 | 从读数能提出什么猜测 | 下一次怎样验证 |
+| --- | --- | --- |
+| `OpBasicInfo` | Kernel、类型或 `blockDim` 与预想不符 | 对照真实参数与所选实现，先确认采到同一任务 |
+| `PipeUtilization` | MTE2 忙而 Vector 常空闲，计算可能在等输入 | 固定 $K,T$ 切换 $B$，对照 MTE2、Vector、MTE3 的空隙和总耗时 |
+| `Memory` 与 `MemoryUB` | GM 侧流量已高，或压力主要在 UB 侧 | 分清存储层，改变连续块长，看有效带宽是否随之改善 |
+| `L2Cache` | 同一地址反复访问使命中率偏高 | 在同一形状下轮换多组输入地址，再按相同方式比较两版 |
+| `ResourceConflictRatio` | UB 访问可能冲突 | 保持计算量不变，只改局部排布，对照冲突比例和耗时 |
+
+*表4.8.5-1 从单算子报告提出一个可以复测的猜测*
+
+例如加核后有效带宽不再提高，若 L2 命中率也变了，就先固定输入复用方式。若各核轮数均衡、缓存条件相同、带宽已接近同机同类访问的可持续水平，再考虑减少中间读写。多个流水可以同时工作，利用率之和不必为 $100\%$。字段缺失时核对[性能文件说明](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/devaids/Profiling/atlasprofiling_16_0056.html)与产品支持情况，空白列不能当作空闲时间。
+
+#### 4.8.6 每次改一个量，最后决定保留还是撤回
+
+假设要为不同长度的温度记录选配置。先固定设备型号、软件版本、编译选项、输入内容与复用方式、并发负载、预热次数和计时范围。每组先过数值与访存检查，再比较耗时。每次记下请求的 $C$、实际的 $K$、$P$、各核轮数、UB 预算和原始样本，别只记最快的一次。
+
+| 顺序 | 只改什么 | 预期与改变主意的依据 |
+| --- | --- | --- |
+| 先分核 | $N=4194304,T=2048,B=1$，在可用资源内令 $C=1,2,4,8$ | 若时间随 $K$ 缩短，原先并行度不足。若 4 和 8 的耗时接近，查最慢核、带宽和缓存，优先保留用核少的候选 |
+| 再定块长 | 固定 $N,K,B$，试 $T=256,512,1024,2048,4096$ | 小块时循环、标量和同步开销可能偏大。块过大时检查空间、轮数和等待时间 |
+| 再选缓冲 | 固定 $N,K,T$，只换 $B=1,2$ | 比较多轮时的重叠和耗时，另用每核一轮作对照。若只多占空间就撤回 |
+| 换长度复核 | 固定两套候选，逐一对照 $N=37,4097,65536,1048579,4194304$ | 小输入、非对齐尾部和大输入分别报告，再交叉复测相邻的 $K,T,B$ 组合 |
+
+*表4.8.6-1 从分核到跨形状复测的对照顺序*
+
+为什么最后要回头交叉复测？加核会缩短每核区间，扩大块长也会减少轮数。前两步各自最快的配置合在一起，可能让双缓冲失去发挥的机会。若换成 37 项，有效数据总共才 444 B，此时优先看减少一次启动、合并几个小请求或沿用原路径能否缩短用户等待。
+
+**自检**　假设连续三批设备耗时都缩短了 5 微秒，但新路径得先把输入变连续，额外复制 8 微秒。若两段都在同一条必经路径上且没有重叠，用户会等多久？总耗时反而增加 3 微秒，应先撤回这条转换路径。若调用方本来就提供连续输入，可以单独保留该场景的候选，再核对尾延迟和内存检查。第 7.8 节会沿着这种比较方法继续讨论融合与自动调优。
+
+### 4.9 换一个算子要重画什么
+
+还是那四个温度点。如果想让大误差更醒目，可以把每个差平方。如果只想知道这一天平均差几度，就要把四个绝对差合成一个数。这两个需求都从同一次减法出发，为什么只有后一个需要重新分配输出？
+
+这里算的是**差的平方（SquaredDifference）**，先相减再平方，公式为 $(x_i-y_i)^2$，本节简称「平方差」。注意与先平方再相减的 $x_i^2-y_i^2$ 区分。比如实测 18 度、预测 21 度，前者是 $(18-21)^2=9$，后者是 $18^2-21^2=-117$。
+
+先在纸上圈出一个输出，再把它需要的每个输入连过来。平方差只有两条边，平均误差要连到整行。接下来每换一道题，都用这张图决定谁读、谁累加、谁做最后一次写回。
+
+#### 4.9.1 平方差可以保留哪几段代码
+
+对 $z_i=(x_i-y_i)^2$，温度例的差依次为 $1,-3,0,2$，所以输出为 $[1,9,0,4]$。回到图4.7-1 的温度数据，依次查看四个有符号差，把每个数乘以自己。只检查下标 0 和 2 能辨认出改动吗？这两个位置恰好满足 $\lvert d\rvert=d^2$，真正能区分公式的是下标 1 和 3。
+
+每个输出仍只读同一下标的两个输入。沿用 4.6 的分核、三条队列和搬运长度，零补齐也仍然得到零。把 `Compute` 中出队和分配之后、输出入队之前的计算改为下面三行。`m` 仍是本轮实际计算的元素数。
+
+```cpp
+AscendC::Sub(zL, xL, yL, m);
+AscendC::PipeBarrier<PIPE_V>();
+AscendC::Mul(zL, zL, zL, m);
+```
+
+在这里，两个源都指向已经写好的差，目的也从同一位置开始，类型与长度完全相同，各轮处理的元素互不重叠。若把目的向后挪一项，就有可能覆盖后面尚未读取的差。换类型、布局或重载时，重新查 [Mul 的 count 重载](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0037.html)与[地址重叠约束](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0004.html)。保留中间的同流水依赖，因为 `Mul` 读的是 `Sub` 刚写出的值。
+
+验证也要跟着变。对定位数据，旧参考为 $t_i$，新参考要把 $t_i^2$ 舍入到 FP32。对一般输入，独立地用原始两路数据求差、平方，再比较目标运算顺序的舍入。差可以精确表示，平方却可能舍入，甚至溢出。先覆盖绝对差为 0、1、2、3 的小整数，再试小数和大数。先单核一轮，接着单核多轮、多核，最后再开双缓冲。若第一项就错，别忘了检查参考端是否还在算绝对差。
+
+再用 $x=[2,-3,0,4]$、$y=[5,2,-1,3]$ 试着删去不再需要的缓冲。
+
+| 运算 | 这个输出读了什么 | 手算结果 | 要改动的地方 |
+| --- | --- | --- | --- |
+| 逐元素 `Mul` | 同一位置的 $x_i,y_i$ | $[10,-6,0,12]$ | 保留两个输入队列和一个输出队列 |
+| `Relu` | 只有 $x_i$ | $[2,0,0,4]$ | 去掉整条 $y$ 的搬入和缓冲 |
+| 整段 `ReduceSum` | 全部 $x_i$ | $3$ | 局部和要有地方暂存，最终只写一个值 |
+
+*表4.9.1-1 从同一组输入看输出长度和读写关系*
+
+最后一行若用两个核，分别得到 $2-3=-1$ 和 $0+4=4$。两核直接写同一地址，最后只能看到某一次写入。要得到 3，必须把两份结果都保留下来，再相加。
+
+#### 4.9.2 只给 37 项，最后一轮怎样改
+
+把平方差交给只提供 37 项的调用者。沿用 4.5.2 和 4.5.3 的约定，核函数还要知道有效长度。试把 $N$ 换成 33，对齐单位数仍为 $U=5$，末轮却只剩一项。仅传 $U$ 就分不清该写 4 B 还是 20 B。
+
+回到 $N=37$，最后一轮从下标 32 开始。按 [DataCopyPad](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0265.html) 的方向核对每一步，GM 只给 5 项，UB 内可算 8 项。
+
+| 方向 | 本轮的参数或操作 | 最远能到哪里 |
+| --- | --- | --- |
+| 从每一路 GM 读入 | `DataCopyExtParams` 取一块，`blockLen` 为 $5\times4=20$ B，两侧块间隔为 0 | 每路只读字节 $[128,148)$ |
+| 在输入 UB 内补齐 | `DataCopyPadExtParams<float>` 开启填充，左补 0 项、右补 3 项，填充值为零 | 从对齐起点占 8 个 FP32，两个输入都要补 |
+| 求差并平方 | 用初始化完的 8 项做 `Sub` 和 `Mul` | 最后 3 项为零，只留在 UB |
+| 从 UB 写回 GM | 用 Local 到 Global 的重载，只写 20 B | 输出也只改字节 $[128,148)$ |
+
+*表4.9.2-1 调用者只给 37 项时最后一轮的搬运范围*
+
+还记得每行 12 项只搬前 8 项时跳过的 16 B 吗？搬运步长量的是块间空隙。再看 A2 常见的[高维矢量切分](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0022.html)。一次迭代有 8 个 32 B 数据块，可容纳 64 个 FP32 或 128 个 FP16。连续布局下，相邻块的起点相差 1 个块，相邻迭代的起点相差 8 个块。这里量的是起点差。若有 130 个 FP32，逻辑上分成 64、64、2。把连续掩码设为 2 再重复三次，每次都只算开头两项。应让前两次算满，再单独处理末两项，或用适用的 `count` 重载。最后 8 B 的 GM 访问仍要单独保证安全。
+
+平方差算完，可以丢掉补齐位置的结果。如果下一步要求平均值，补进去的零不影响总和，能不能也计入分母？
+
+#### 4.9.3 RowMAE 为什么要把除法留到最后
+
+给两条温度曲线各加一个维度，一行代表一天，列代表当天的采样时刻。两个连续输入形状均为 $[R,D]$，每行产出一个平均绝对误差，输出形状为 $[R]$。本题要求 $D>0$，否则拒绝，避免除以零。列数合法而 $R=0$ 时返回空结果。
+
+$$
+z_r=\frac{1}{D}\sum_{c=0}^{D-1}\lvert x_{r,c}-y_{r,c}\rvert
+$$
+
+先手算两行。第 0 行的三个数补成八个，块内和仍为 3。若把补齐后的 8 当成分母，就会得到 $0.375$。若直接从第一行的 GM 读八项，还会把第二行读进来，甚至越过整个矩阵的六项。
+
+| 行号 | $x$ | $y$ | 绝对差 | 行和 | 除以真实列数 |
+| ---: | --- | --- | --- | ---: | ---: |
+| 0 | $[1,4,7]$ | $[0,6,7]$ | $[1,2,0]$ | 3 | 1 |
+| 1 | $[0,-1,5]$ | $[3,-1,2]$ | $[3,0,3]$ | 6 | 2 |
+
+*表4.9.3-1 两行三列的 RowMAE 参考结果*
+
+**先把整行交给同一个核。** 用 4.6 的商余法分 $R$ 行，最小分配单位改成一行。比如 5 行交给 3 个核，就分成 $[0,2)$、$[2,4)$、$[4,5)$。连续输入的行首是 $rD$，若有行间空隙则按实际行距算。每核只给自己负责的行写最后的结果，这样不会出现两个核抢写同一行。
+
+```text
+对本核的每一行
+    清零本行的 FP32 累计和
+    沿列方向分块，末块只读本行剩下的有效项
+    对每一块
+        在 UB 中给两路输入补零，求逐项绝对差
+        把这一块的绝对差归约为一个局部和
+        将局部和加入本行累计和，再复用局部结果区
+    用本行累计和除以真实列数 D
+    写回本行唯一的输出
+```
+
+列数为 37、块容量为 16 时，三个块分别有 16、16、5 项。让前 32 项绝对差全为 0，末 5 项全为 1。块和是 0、0、5，正确结果是 $5/37$。若先算三个块均值，再给每块相同权重，就得到 $(0+0+1)/3=1/3$。这样末块每个点的权重都高于前两块。若只能拿到块均值，还能乘回各块的真实项数，再相加除以 37。直接保留块和更简单。
+
+实际沿用绝对差计算时，块内可以先读下面四步。`diff` 放已计算出的有符号差，`partial` 是对齐的局部结果区，`scratch` 按所选重载准备。这里只列从差值到一个块和的设备片段。
+
+```cpp
+AscendC::PipeBarrier<PIPE_V>();
+AscendC::Abs(diff, diff, m);
+AscendC::PipeBarrier<PIPE_V>();
+AscendC::ReduceSum(partial, diff, scratch, m);
+```
+
+[ReduceSum 的 count 重载](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0078.html)把前 $m$ 项合成一个值。本例补的是零，所以也可以把已补好的位置计入求和。对 CANN 9.0 的 Atlas A2 训练系列，该重载仍接收 `sharedTmpBuffer`，文档说明这条路径不改动它。换成高维切分重载要重新按首轮归约结果数和对齐要求算临时空间。规划 UB 时把实际分配的源、局部结果与临时区都列入预算。
+
+若要用标量读取 `partial`，需要先建立 Vector 到 Scalar 的依赖，再把它加入行和。下一块也要等旧读者用完才能覆盖结果区。只做 `PIPE_V` 同步还没有解决这次跨流水交接。最后一个 FP32 仅 4 B，可以从对齐的局部缓冲按有效字节写出，或攒成连续多行结果再整块写，末组另处理。对每行直接写 8 个 FP32 会覆盖别的输出。
+
+**只有一行，单核计算又太慢，怎样分给多个核？** 可以先让多个核分列，每核把局部和写进独占的 GM 工作区。举例让每核独占一个 32 B 对齐槽，只在首项保存部分和，三个核占 96 B。第二个任务在同一流上等第一阶段完成，按槽距取三个有效值，求和后除以 $D$。若直接把前三个连续的 float 相加，读到的将是第一个槽中的三个位置。分列方案多了一次启动和工作区读写，先按 4.8 的口径比较两阶段总时间。浮点相加顺序也变了，需用高精度参考复核。第 7.5 节会把这种合并局部统计量的思路用到 Softmax。
+
+#### 4.9.4 Matmul 的一块输出从哪一行、哪一列开始
+
+若把行和换成点积，除了行号，还要知道和哪一列相乘。下面沿用矩阵乘的惯用记号，$M,N,K$ 分别表示输出行数、输出列数和归约长度。此处的 $K$ 专指点积长度，启动核数另看 `usedCoreNum`。对无转置、行主序 ND 的 $A[M,K]$ 和 $B[K,N]$，有
+
+$$
+C_{m,n}=\sum_{k=0}^{K-1}A_{m,k}B_{k,n}
+$$
+
+先看[无偏置 Matmul 样例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/00_introduction/02_matrix/matmul_advanced_api/matmul_advanced_api.asc)。输入为 FP16，输出为 FP32，$M=N=512,K=128$。Host 用 `MultiCoreMatmulTiling` 描述类型、布局、转置和形状，把可用 Cube 核数限制为 2。成功得到 `TCubeTiling` 后，按其中的 `usedCoreNum` 启动。样例给出的切法沿 $M$ 轴对半分，核 0 得到输出行 $[0,256)$，核 1 得到 $[256,512)$。
+
+追踪核 1 的第一个输出行。它从 $A$ 的第 256 行开始，起点偏移为 $256\times128=32768$ 个 FP16，也就是 65536 B。$C$ 的起点偏移为 $256\times512=131072$ 个 FP32，也就是 524288 B。每核都需要 $B$ 的所有列，因此两核从同一个 $B$ 首地址开始读。这种重复读没有造成重复写。
+
+把高阶接口的调用串起来看。这里三张 GM 视图都从整张矩阵的首地址绑定，`mm` 的模板类型与 Host 的类型一致，片段只适用于上述整行对半分的情形。
+
+```cpp
+constexpr bool kTransposeA = false;
+constexpr bool kTransposeB = false;
+const auto firstRow = AscendC::GetBlockIdx() * tiling.singleCoreM;
+REGIST_MATMUL_OBJ(&pipe, GetSysWorkSpacePtr(), mm, &tiling);
+mm.SetOrgShape(tiling.M, tiling.N, tiling.Ka, tiling.Kb);
+mm.SetTensorA(aGlobal[firstRow * tiling.Ka], kTransposeA);
+mm.SetTensorB(bGlobal[0], kTransposeB);
+mm.IterateAll(cGlobal[firstRow * tiling.N]);
+mm.End();
+```
+
+`REGIST_MATMUL_OBJ` 把对象、流水管理和系统工作区等信息接起来。`SetOrgShape` 告诉接口原始矩阵多宽，`SetTensorA`、`SetTensorB` 给出实际起点，`IterateAll` 计算当前核的块并写回，`End` 结束本次使用。高阶接口负责内部搬运和 Cube 计算，外层仍要给对地址、类型、形状与工作区。
+
+试追 $C_{256,3}$。结果放在核 1 输出起点之后 3 项。点积中，$A$ 依次取下标 32768、32769、32770，$B$ 则取 3、515、1027。$B$ 的相邻两行起点相差 512 项，这个**行距**由整张矩阵决定。即便每核只负责部分列，下一行也要按原行距前进。
+
+再看[带列偏置的 Matmul 样例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/04_advanced_api/00_matmul/matmul/matmul.asc)，$(M,N,K)=(128,2048,1024)$，$A,B$ 为 FP16，$C$ 和长度为 $N$ 的偏置向量为 FP32。每个输出还要加上 $\mathrm{bias}_n$，同一列的所有行共用一个偏置。Host 侧的 `SetBiasType`、`EnableBias` 和 Kernel 侧的 `SetBias` 要配套，参考答案也要按列加。
+
+跟着 `CalcOffset` 试一次二维分块。设每核分块上限为 $M_c,N_c$，分别对应 `singleCoreM`、`singleCoreN`。样例先沿行分块编号，行方向的块数 $G_M=\lceil M/M_c\rceil$。对块号 $b$，先算输出左上角。
+
+$$
+m_0=(b\bmod G_M)M_c,\qquad
+n_0=\left\lfloor\frac{b}{G_M}\right\rfloor N_c
+$$
+
+为方便手算，假设 $M_c=64,N_c=512$。块 3 对应 $G_M=2,m_0=64,n_0=512$。把两条坐标分别代入四张张量，下面的偏移全部按各自类型的元素数计。
+
+| 张量 | 无转置时的偏移 | 块 3 的偏移 | 为什么 |
+| --- | --- | ---: | --- |
+| $A$ | $m_0K$ | 65536 | 从第 64 行开始做完整点积 |
+| $B$ | $n_0$ | 512 | 从首行的第 512 列开始 |
+| $C$ | $m_0N+n_0$ | 131584 | 同时改变行、列起点 |
+| 偏置 | $n_0$ | 512 | 与 $B$ 选中同一组列 |
+
+*表4.9.4-1 带偏置 Matmul 在假设分块下的四个 GM 起点*
+
+边缘块的行数与列数分别取 $\min(M_c,M-m_0)$ 和 $\min(N_c,N-n_0)$，不足整块时用 `SetTail` 告知接口。转置会改变地址公式，不能只切一个开关。若把归约维也分给不同核，还要像 RowMAE 那样合并部分和，偏置在合并后只加一次。
+
+**自检**　假设 $A$ 第 0 行开头是 3、4，其余全为零，$B$ 第 3 列开头是 6、8，偏置第 3 项为 $-1$。那么 $C_{0,3}=3\times6+4\times8-1=49$。若每行同一列都相差一个固定值，先检查偏置是否跟着列块移动。想追踪点积经过的 L1、L0A、L0B、L0C，可以看第 5.3 节，再到第 7.4 节推导分块复用。这里的片上存储不能套用 AbsDiff 的三队列公式。
+
+#### 4.9.5 A5 上的 SIMT Gather 要检查哪两条边界
+
+假如要从十万个温度读数中，按一张清单抽取一些时刻，还允许同一时刻出现两次，该把工作分给谁？一个自然的分法是让每个线程负责清单中的一个位置。它先读清单，再到输入中取相应的数。输出连续，输入的地址要读完清单才知道。
+
+> **适用范围**　这里单独看 [Gather 样例的产品说明](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/03_simt_api/00_introduction/01_gather/basic_gather/gather_1d/README.md)。它面向 A5 的 Ascend 950PR/DT，架构为 `dav-3510`，要求 CANN 9.1.0 或更新。读完这个对照，4.10 仍回到前面的 SIMD 例子。
+
+SIMT 即单指令多线程。不同线程执行同一段程序，各自用线程编号选出一个输出。这个[一维 Gather 样例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/03_simt_api/00_introduction/01_gather/basic_gather/gather_1d/gather_1d.asc)用 `<<<blocksPerGrid, threadsPerBlock, dynUbufSize, stream>>>` 启动，包含 48 个线程块，每块 256 个线程。这里的 `blockDim.x` 表示每个线程块在该方向上的线程数。下面按原例的规模和索引生成约定保留核心代码。
+
+```cpp
+__global__ void gather_1d_custom(float *input, int32_t *index, float *output,
+                                 uint64_t indexLength) {
+  const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= indexLength) {
+    return;
+  }
+  output[i] = input[index[i]];
+}
+```
+
+选线程块 1 的线程 2，$i=1\times256+2=258$。样例中 Host 生成的索引为 $(97i+13)\bmod100000$，所以 $\mathrm{index}[258]=25039$。输入按下标乘以 FP32 的 $1.2$ 生成，输出约为 $25039\times1.2=30046.8$。即使另一个线程也读 25039，它写的仍是自己负责的输出位置。
+
+**第一条边界约束清单和输出。** 两者等长，$48\times256=12288$ 个线程刚好覆盖下标 0 至 12287。把长度缩为 12287，最后一个线程会在读清单前返回。把长度增到 12289，现有线程中没人负责新位置，必须扩大覆盖或让线程循环处理。改大规模还要核对下标乘加的整数范围。
+
+**第二条边界约束从清单里取到的值。** 即使 $i=258$ 合法，清单在这里写着 $-1$ 或 100000 仍会让输入读取越界。原例由 Host 取模保证 $0\le\mathrm{index}[i]<100000$。若清单由外部传入，可以约定先检查全部索引，发现非法值就拒绝这次调用。若检查放在设备侧，也得在读 `input` 之前完成，并明确非法项的输出和错误如何报告。只让线程悄悄返回会留下未写的位置。
+
+**自检**　把两个清单项都改成 7，哪一次访问重复了？两次读取同一个输入，两个输出仍各有一个写者。若反过来让线程把结果写到清单指定的位置，就要重新处理重复写的问题。这也解释了为什么开始设计时要先圈出输出。
+
+### 4.10 从直调到工程与自测
+
+另一个人拿着两个 `aclTensor`，希望直接得到温度误差。他不知道 $U,T,B$，也没给输出多留三项。怎样让他只描述输入和输出，仍能安全算完那 37 项？
+
+把一次调用倒过来想。Kernel 要知道处理哪段数据，Host 得先算好切分。Host 要决定能不能走这条路径，又得先知道形状、类型、布局和平台能力。再往前，调用者甚至需要在计算前就知道该准备多大的输出。把这些问题逐个接起来，就能读懂一个自定义算子的调用过程。
+
+#### 4.10.1 沿着 37 项追一次 Host tiling
+
+先把直调时默认成立的条件写入[算子原型与校验](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0062.html)。第一版只接两路等长、连续的一维 FP32，输出同形同类型，三个存储区互不重叠，无广播。形状 $[37]$ 和 $[1,37]$ 元素数相同，后者仍不满足这个一维原型。非连续视图可以按约定拒绝，若上层先转连续，记得把复制时间计入应用耗时。
+
+| 走到哪一步 | 这一层要回答的问题 | 两路输入均为 $[37]$ 时的结果 |
+| --- | --- | --- |
+| 原型与参数校验 | 接几路张量，哪些类型和布局合法 | 两路输入、一路输出，检查实际描述和存储约定 |
+| `InferShape`、`InferDataType` | 下游该分配什么 | 输出 $[37]$、FP32，调用者只承诺 148 B |
+| Host 的 `TilingFunc` | 怎样在可用核数与 UB 内完成 | 设可用资源足够，选 $C=3,T=16,B=1$，实际启动 $K=3$ |
+| `TilingData` | 设备每次执行要读哪些数 | 例如 $N=37,U=5,T=16,B=1$，其中 $U$ 按 8 项一份计 |
+| `TilingKey` | 有多条预先实现的路径时选哪条 | 若分对齐与带尾两种实现，这次选能按有效字节读写的分支 |
+| Kernel | 谁实际写结果 | 核 2 最后只写 20 B，前两个核各写 64 B |
+
+*表4.10.1-1 将直调的形状、启动参数和尾部约定交给不同层处理*
+
+把最后一列加起来，$64+64+20=148$ B，刚好是推形给出的输出。若推形偷偷改成 $[40]$，下一个算子就会把三个补齐位置当成真实温度。空输入则沿用 4.1 的约定，返回空结果，不进入需要除以 $K$ 的分核计算。
+
+[Host 侧 tiling](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0064.html)还要估算容量。设平台可用 UB 扣除保留量、临时区及其他缓冲后，还能给三队列留 $S$ 字节。每多容纳一组 8 个 FP32，三队列合计多用 $3B\times8\times4$ 字节。按组向下取整，得到容量上限。
+
+$$
+T_{\max}=8\left\lfloor\frac{S}{3B\times8\times4}\right\rfloor
+$$
+
+假设剩余 48 KiB，$B=2$，便有 $T_{\max}=2048$ 项。上限只说明放得下，选多少还要看每核轮数、接口限制和测量结果。若连一组都放不下，考虑减少缓冲份数、改走其他已验证的分支或明确报错，不能让步长为零的循环进入 Kernel。
+
+**对照 Host 写入与 Kernel 读出的第一组数字。** `TilingData` 的字段顺序、位宽和单位应由两端共享。`TilingKey` 只负责选择实现，一条实现可以自己根据有效长度处理末轮。实际启动数写入调度配置，Kernel 再按实际任务数划分区间。对照[工程化 Kernel 入口](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0063.html)时，逐个找出输入、输出、工作区与 tiling 参数的位置。若设备端读到 $U=40$，它就会按 320 项分工，应该先查字段单位。
+
+还有一块名字很像的空间。**workspace** 存执行中的临时数据，例如上一节跨核归约的三份局部和。它是这次调用需要的设备工作区，生命周期可以跨越两次 Kernel 启动。每核 UB 中的三条队列只服务本核。`TilingData` 可以告诉第二阶段每份和相隔多少字节，实际数值仍放在 workspace 里。
+
+#### 4.10.2 AddCustom 里的 2 代表两套缓冲吗
+
+读[官方 AddCustom 工程示例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/docs/zh/guide/programming_guide/advanced_programming/aclnn_operator_development/aclnn_quick_start.md)时，先把输入类型换成 **FP16**。示例验证形状为 $[8,2048]$，共 16384 项，连续 ND。`OpDef` 声明两路 `DT_FLOAT16` 输入和一路同类型输出，注册推形、推类型与 tiling。构建时由这份原型得到 `DTYPE_X`、`DTYPE_Y`、`DTYPE_Z`。
+
+Host 用 `SetSimdNumBlocks` 设置 8 个 SIMD 任务，通过共享结构 `AddCustomTilingData` 传入 `totalLength` 和 `tileNum`，值分别为 16384 和 8。Kernel 用 `REGISTER_TILING_DEFAULT` 注册结构，再由 `GET_TILING_DATA` 取得字段。沿着 `KernelAdd` 中的 `BUFFER_NUM` 往下算，先别猜它的用途。
+
+$$
+\begin{aligned}
+\text{每核长度}&=16384/8=2048,\\
+\text{每核轮数}&=8\times2=16,\\
+\text{每轮长度}&=2048/16=128.
+\end{aligned}
+$$
+
+这正好满足模板中的 `STATIC_TILE_LENGTH`。追踪核 1 的第 1 轮，本核先跳过 2048 项，这轮再跳过 128 项，所以从全局下标 2176 开始，共搬 128 项。每项是 2 B，起点偏移 4352 B。它和 4.3 的 FP32 Add 有相同的总元素数，字节位置却不同。
+
+再读 `Process` 的分配位置。下面这几行在循环之前，`tileLength` 是编译期模板参数。每个 `Alloc` 返回一块供后续各轮复用的局部存储。
+
+```cpp
+AscendC::LocalMemAllocator<AscendC::Hardware::UB> ubAllocator;
+auto xLocal = ubAllocator.Alloc<DTYPE_X, tileLength>();
+auto yLocal = ubAllocator.Alloc<DTYPE_Y, tileLength>();
+auto zLocal = ubAllocator.Alloc<DTYPE_Z, tileLength>();
+```
+
+每块 $128\times2=256$ B，三块合计 768 B。找不到第二套 `xLocal`、`yLocal`、`zLocal`，各轮也没有交替切换两套地址。这里 `BUFFER_NUM=2` 参与计算分块长度和循环次数，实际只分配一套。要看它怎样安全复用，沿着[核内流水事件](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0270.html)读 `SetFlag` 和 `WaitFlag` 的方向。
+
+| 事件方向 | 哪个动作要等待 | 若过早执行会怎样 |
+| --- | --- | --- |
+| `MTE2_V` | 本轮加法等输入搬完 | 读到尚未更新的输入 |
+| `V_MTE3` | 本轮搬出等加法写完 | 写出上一轮的结果 |
+| `V_MTE2` | 下一轮搬入等上轮加法读完两路输入 | 覆盖仍在用的输入 |
+| `MTE3_V` | 下一轮加法等上轮搬出读完输出 | 改写正在搬出的结果 |
+
+*表4.10.2-1 一套局部存储跨轮复用时的四个等待方向*
+
+反向事件在第一轮前先置好，表示还没有上一轮占用，循环结束后再收尾。读到这里就能解释一个反例。若只把总长度改成 16387，整数除法算出的每核长度仍为 2048，每轮仍为 128，长度断言可能通过，但 8 个核合计只覆盖 16384 项。若改成 32768 项，每轮就变成 256，又与静态模板不合。要适配新形状，应同时检查整除余数、循环覆盖、实际末轮和静态长度。
+
+#### 4.10.3 调用者怎样等到结果真正可用
+
+原型、Host tiling 和 Kernel 最终要通过同一套接口接起来。沿 AddCustom 的产物找，`npu_op_code_gen` 根据原型生成调用接口，`cust_opapi` 对应应用调用，`cust_optiling` 提供 Host 切分，`npu_op_kernel_library` 对应设备实现。算子注册和目标产品系列要一致。出现加载问题先核对应用所用的头文件、接口库和算子包版本。若加载成功但第一阶段报错，再查形状、类型、布局和参数。
+
+应用准备三块 GM，用 `aclCreateTensor` 分别描述类型、形状、步长、偏移和地址。一个描述符不会给原来的分配凭空增加容量。对[aclnn 两阶段调用](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0070.html)，先问本次调用需要什么，再把工作提交到调用方的流。下面沿用示例中的检查宏，假设检查失败就转入相应错误处理。片段只展开成功路径。
+
+```cpp
+constexpr uint64_t kNoWorkspaceBytes = 0;
+uint64_t workspaceSize = kNoWorkspaceBytes;
+aclOpExecutor *executor = nullptr;
+CHECK_ACL(aclnnAddCustomGetWorkspaceSize(input0, input1, output, &workspaceSize,
+                                         &executor));
+
+void *workspace = nullptr;
+if (workspaceSize > kNoWorkspaceBytes) {
+  CHECK_RTL(aclrtMalloc(&workspace, workspaceSize, ACL_MEM_MALLOC_HUGE_FIRST));
+}
+CHECK_ACL(aclnnAddCustom(workspace, workspaceSize, executor, stream));
+CHECK_RTL(aclrtSynchronizeStream(stream));
+```
+
+第一阶段返回工作区字节数和描述本次执行的 `executor`。AddCustom 的 Host tiling 把自己的工作区需求填为零，调用端仍按查询结果准备空间，零字节时保留空指针。第二阶段把地址、大小、执行器和流一起交给运行时。紧跟的等待适用于这里要回读并逐项验证的场景。若下游任务就在同一流上，可以按依赖顺序继续提交，到 Host 真要取值或回收资源时再确认完成。
+
+在工作结束前保留输入输出存储和工作区，描述符与执行器按实际接口的所有权约定管理。完成后读取结果，和独立参考逐项比较，再由资源所有者清理。调用者借来的流和设备上下文留给原持有者。若提交失败时还有先前任务在途，先按 4.7.5 核实完成状态。工作区大小为零也不能省掉第二阶段。
+
+**自检**　如果一条调用还没结束，下一条流能否立即借走同一块 workspace？先看两次使用之间有没有明确的完成依赖。两条流可以并发，若都要写这块空间，就要安排等待或各用一份。仅仅先后取得两个 `executor` 不能保证安全。
+
+#### 4.10.4 综合题，独立设计 SquareSum
+
+现在把两条温度曲线换成两条信号。每个时刻求两路信号各自的平方，再相加，保留所有时刻的输出。
+
+$$
+z_i=x_i^2+y_i^2
+$$
+
+先只接收连续、等长、无广播的一维 FP32，仍要求三块 GM 互不重叠。第一版自己管理 $P$ 项，第二版只访问外部承诺的 $N$ 项。用图4.7-1 的混合符号输入 $x=[-2,0,3,5]$、$y=[-2,4,-1,8]$，暂时遮住下文，画出两次乘法各写到哪里、加法读完后谁能复用那块内存。再算 $T=16,B=2$ 时每核要留多少空间。
+
+**参考解答，先用手算排除另外两道题。**
+
+| 下标 | $x_i^2$ | $y_i^2$ | 平方和 $x_i^2+y_i^2$ | 平方差 $(x_i-y_i)^2$ |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 4 | 4 | 8 | 0 |
+| 1 | 0 | 16 | 16 | 16 |
+| 2 | 9 | 1 | 10 | 16 |
+| 3 | 25 | 64 | 89 | 9 |
+
+*表4.10.4-1 同一组信号下平方和与平方差的逐项对照*
+
+正确输出是 $[8,16,10,89]$。只测一路为零的输入，平方差会和平方和相等，连 $(x_i+y_i)^2$ 也能混过去。选下标 0 就能区分三者，按平方和、平方差、两数之和的平方依次得到 8、0 和 16。换成 4.7 的定位数据，偶数位精确数学结果为 $13t_i^2$，奇数位为 $5t_i^2$。两次乘法和一次加法都可能舍入，别把这两个代数式当成任意输入下逐项精确相等的保证。
+
+**给两个平方各找一个去处。** 沿用 4.6.4 的三条队列，先把 $x^2$ 放在 `zL`，再把 $y^2$ 放在单独一份 `TBuf` 里。加法把两者读出，完整覆盖 `zL`。输出交给原有的 `CopyOut`，两个平方都不单独回写 GM。
+
+在类中增设一个成员，与三条队列同寿命。
+
+```cpp
+AscendC::TBuf<AscendC::TPosition::VECCALC> ySquareBuf;
+```
+
+在 `Run` 中申请好三条队列之后、进入循环之前，为它分配一份容量。沿用 `bytes` 表示一个块的字节数。若申请失败，本例仍由 Host 从未改写的哨兵发现问题。
+
+```cpp
+if (!pipe.InitBuffer(ySquareBuf, bytes)) {
+  return;
+}
+```
+
+接下来写 `Compute`。两次 `Mul` 互不依赖，后面的 `Add` 必须等两份结果都准备好。这里保守地把临时区复用前的等待也写在函数里，便于逐条检查。
+
+```cpp
+__aicore__ inline void Compute(int32_t m) {
+  auto xL = xQueue.DeQue<float>();
+  auto yL = yQueue.DeQue<float>();
+  auto zL = zQueue.AllocTensor<float>();
+  auto ySquare = ySquareBuf.Get<float>();
+
+  AscendC::Mul(zL, xL, xL, m);
+  AscendC::Mul(ySquare, yL, yL, m);
+  AscendC::PipeBarrier<PIPE_V>();
+  AscendC::Add(zL, zL, ySquare, m);
+  AscendC::PipeBarrier<PIPE_V>();
+
+  zQueue.EnQue(zL);
+  xQueue.FreeTensor(xL);
+  yQueue.FreeTensor(yL);
+}
+```
+
+第一处等待保护两个平方的写后读。第二处确保本轮加法已读完 `ySquare`，下轮才能覆盖这份共享的临时区。`zL` 还要交给输出队列，等搬出用完才归还。这里 [Add](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0035.html) 的目的与第一个源同型、完全同址，没有跨迭代覆盖。若想省去临时区，得先逐项证明输入的最后一次使用、原地运算的地址约束和归还时机仍成立，再比较耗时。
+
+三条队列各 $B$ 份，临时区只有一份，预算为
+
+$$
+S_{\mathrm{SquareSum}}=(3B+1)T\times4\ \mathrm{B}
+$$
+
+代入 $T=16,B=2$，得到 $7\times16\times4=448$ B，比 AbsDiff 的 384 B 多 64 B。若保持 4.10.1 的 48 KiB 预算，双缓冲下 $T=2048$ 已经放不下。按 8 项一组向下取整，上限变成 $8\lfloor49152/(7\times8\times4)\rfloor=1752$ 项。换了计算，Host 的容量判断也要改。
+
+**最后检查两种尾部。** 自管内存时用 $N=37$ 验全部 40 项，两路各补三个零，平方和也应为零。换成外部 37 项，末段每路只读 20 B，在 UB 内补好零，最终只写 20 B。再用 129 项检验短块与补齐分开的情形，用 4097 项观察单份临时区反复复用。空输入、非法形状和重叠存储仍按原型处理。
+
+参考端从实际 FP32 输入独立求两个平方及其和，先验小整数，再用高精度参考检验小数和大数。若规定结果必须有限，就要把平方或相加溢出的情形单独处理。改用融合乘加时还要重新核对舍入路径。有效 GM 访问量仍为每项 12 B，UB 访问和 Vector 工作量已经改变，应按 4.8 的顺序重新选参数。
+
+#### 4.10.5 章末自测
+
+1. 基础 FP32 Add 每核处理 2048 项。下标 2050 归哪一核、哪一个 UB 槽，离 GM 基址多少字节？若先在 `uint8_t *` 上加 2048 再转换，核 1 会从哪个 FP32 下标起读？
+2. 八核直接均分 16387 项，哪些项没分出去？补上分工后，把最后三项单独交给按 32 B 截短的连续搬运会怎样？
+3. 在 4.5.4 的 FP16 例中，前四个核各 32272 项，核 4 共 32256 项，主块长 3200。它的尾块从全局和核内哪个下标开始，能直接连续搬运吗？
+4. $N=129,C=4,T=16$ 时，首错在 120，实值为 $105/65536$。你会先核对哪两个源地址？若故障改成只有这一轮漏做 `Abs`，下标 121 会错吗？
+5. 队列 Add 里一项超差，整批却通过。再有一项超差是否还能过？能把同一规则套给定位数据吗？
+6. 四轮理想时间比完全串行少 15 个单位。能据此说设备任务快了 15 微秒吗？若候选的 P50 降低而 P90 升高，怎样判断是否保留？
+7. 一行 37 项，分块长度为 16、16、5，只有最后五项绝对差为 1。应向下一阶段交出各块的什么量？若把同一思路用到分割点积长度的 Matmul，偏置要加几次？
+8. Gather 的输出下标 258 合法，索引值却是 100000，输入只有 100000 项，能否读取？若改成两个线程都读下标 7，是否必然发生写冲突？
+9. AddCustom 的 `BUFFER_NUM` 为 2，能从它推断 UB 中有两组张量吗？若第一阶段返回的工作区大小为零，应用还要做什么？
+10. 对 $x=-2,y=-2$，SquareSum 和平方差各为多少？为何每个队列用两份缓冲时，平方和的临时区仍可只用一份？
+
+#### 4.10.6 自测答案
+
+1. 下标 2050 属于核 1，核内偏移为 2，基础例中对应 UB 槽 2，GM 偏移为 $2050\times4=8200$ B。字节指针只前进 2048 B 会落到 FP32 下标 512，正确起点应前进 8192 B。
+2. 八核只覆盖 $[0,16384)$，遗漏 16384、16385、16386。三项共 12 B，截短后搬到 0 B。只有三项可用时按有效字节读写，不能擅自读满八项。
+3. 核 4 起点为 $4\times32272=129088$，十个主块后偏移 32000，全局起点为 161088。剩 256 个 FP16，UB 从槽 0 算起，长度 512 B，起点也满足对齐，可以连续搬运。
+4. 核 3 的第 1 轮应从 `xGm[16]` 和 `yGm[16]` 读。实值指回全局 104，先看两路是否仍用偏移 0。下标 121 的差为正，漏做 `Abs` 仍能得到正确值。
+5. 一项的比例为 $1/16384$，两项为 $2/16384$，后者超过 $10^{-4}$。定位集要求全部相等，不能放过一个错误。
+6. 理想时间使用假设单位。设备上要在相同计时范围内测量，按事先约定的指标判断。若要求 P90 不恶化，当前样本不足以放行，保留慢样本并跨批复测。
+7. 传块和 0、0、5，合计后除以 37。分核点积也先合并局部和，再给每个输出加一次对应列的偏置。
+8. 不能读，输入的最后合法下标为 99999。两个线程读同一项，只要各写自己的输出，就不会因这次重复读而产生写冲突。
+9. 要看实际分配和地址切换，例中只有一套。工作区为零仍需带上执行器和流提交第二阶段，检查提交及完成状态，按约定回收资源。
+10. 平方和是 8，平方差是 0。本轮加法读完临时区后下一轮才覆盖它，因而可以只留一份。若改变流水让两个结果同时存活，就得重算空间和同步。
+
+#### 4.10.7 遇到新接口时从哪里查起
+
+先选与目标产品匹配的版本，在同名接口里找参数类型和个数完全一致的重载。把手上的一组具体数字代进去，先说清读写位置、单位和末地址，再查允许的地址重叠、临时空间和等待条件。下面的开源样例按 [asc-devkit](https://gitcode.com/cann/asc-devkit) 的 `5461cd8c7` 版本对照，产品范围以各例说明为准。
+
+| 手头的问题 | 建议从哪一处开始读 |
+| --- | --- |
+| 一个下标为什么换了核 | 对照[基础 Add](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/00_introduction/01_add/add/add.asc) 的核号与指针类型，再看[切分样例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/02_features/02_tiling_selector/vector_tiling_strategy/vector_tiling_strategy.asc)怎样让长短分片相接 |
+| 一条队列到底有几块内存 | 对照 [TQue](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0137.html) 的深度与 [InitBuffer](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0110.html) 的块数，再回到[队列 Add](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/00_introduction/01_add/add_tpipe_tque/add_tpipe_tque.asc) 找最后一次读取 |
+| 最后几项该搬多少 | 先查[连续搬运](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0103.html)的计数单位，再看[非对齐双向搬运示例](https://gitcode.com/cann/asc-devkit/blob/5461cd8c77aacfa8093dead7009b3043d70853cf/examples/01_simd_cpp_api/03_basic_api/00_data_movement/data_copy_pad_gm2ub_ub2gm/data_copy_pad.asc)中哪些零只在 UB 里 |
+| 差值从哪里变成绝对值 | 把 [Sub](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0036.html) 的目的与 [Abs](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0027.html) 的源连起来，再查[同流水同步](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0271.html) |
+| 要把算子交给应用调用 | 从[工程开发指南](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_0058.html)对照原型、切分和设备入口，再回看两阶段调用中的张量与工作区 |
+| 同一份代码换了产品还能沿用吗 | 先对照[架构与产品映射](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_10053.html)和[平台兼容性](https://www.hiascend.com/doc_center/source/zh/CANNCommunityEdition/900/programug/Ascendcopdevg/atlas_ascendc_10_10058.html)，再按第 7.3 至 7.5 节分别检查向量流水、矩阵分块和归约 |
+
+*表4.10.7-1 从一个具体疑问找到接口约束和可对照的样例*
+
+回到最初的四个温度点。下标 1 的 18 和 21 搬进 UB，Vector 先得到 $-3$，再在原处取绝对值得到 3。GM 里只需留下最后的误差曲线。现在再问一步，搬下一块的同时，谁还在读这一块？把减法换成矩阵乘，数据为什么又要经过另一组缓冲？带着这两个问题进入第五章，先在第 5.1 节认识计算、存储和搬运单元，再沿第 5.3 节的 A2 架构图走一遍两条数据通路。
+
 ## 第五章 昇腾各版本NPU硬件架构
 
 

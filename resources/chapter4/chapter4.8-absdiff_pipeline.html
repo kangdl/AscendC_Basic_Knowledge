@@ -1,0 +1,883 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图4.8-1 单双缓冲与性能对照</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #fdfbf6;
+  --rail: #f3f0e8;
+  --ink: #292820;
+  --muted: #625f55;
+  --rule: #dfdacf;
+  --input: #176d68;
+  --compute: #225a9a;
+  --output: #485f39;
+  --warn: #98410c;
+  --warn-soft: #fff1dd;
+  --focus: #1357b3;
+  --mono: Consolas, "Microsoft YaHei", monospace;
+  --gutter: 132px;
+}
+:root[data-embedded] {
+  --paper: var(--surface, #fdfbf6);
+  --rail: var(--surface-muted, #f3f0e8);
+  --ink: var(--text, #292820);
+  --muted: var(--text-muted, #625f55);
+  --rule: var(--border, #dfdacf);
+  --output: var(--brand-text, #3f5539);
+  --mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--rail);
+  color: var(--ink);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", sans-serif);
+  font-variant-numeric: tabular-nums;
+}
+main { max-width: 1060px; margin-inline: auto; padding: clamp(12px, 2.5vw, 26px); }
+[data-embedded] main { padding: 0; }
+[data-embedded] h1, [hidden] { display: none !important; }
+h1, h2, p, figure { margin: 0; }
+h1 { font-size: clamp(20px, 3.4vw, 28px); margin-bottom: 4px; }
+h1 span { font: 700 .72em var(--mono); color: var(--input); margin-right: .55em; }
+h2 { font-size: 18px; }
+code { font: 1em/1.5 var(--mono); overflow-wrap: anywhere; }
+button, input { font: inherit; color: inherit; }
+button, input[type="text"] {
+  border: 1px solid #bcb9ad;
+  border-radius: 7px;
+  background: var(--paper);
+  min-height: 36px;
+  padding: 5px 10px;
+}
+button, summary, .choice, .block { cursor: pointer; }
+button:hover, input[type="text"]:hover { border-color: var(--input); }
+:focus-visible, .choice input:focus-visible + span {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.row, .controls, .control, .options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.row { justify-content: space-between; }
+.intro { flex: 1; min-width: 0; color: var(--muted); font-size: 14px; }
+section {
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  margin-top: 12px;
+}
+.controls { gap: 10px 24px; }
+.control { font-weight: 600; }
+.options { gap: 4px; }
+.choice { position: relative; }
+.choice > span {
+  display: block;
+  text-align: center;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 24px;
+}
+.choice:hover > span { border-color: var(--input); }
+.choice input:checked + span { color: #fff; background: var(--input); border-color: var(--input); }
+#budget { margin-left: auto; font-size: 14px; }
+#budget strong { color: var(--input); font-size: 17px; white-space: nowrap; }
+.trace { margin: 12px 0 6px; }
+.trace .options { flex: 1; gap: 6px; flex-wrap: nowrap; }
+.trace .choice { flex: 1; }
+.trace .choice > span { background: var(--rail); }
+.trace .choice input:checked + span {
+  background: #e4f1ee;
+  border-color: var(--input);
+  color: #10514c;
+  box-shadow: inset 0 -2px var(--input);
+}
+.slot { display: inline-block; margin-left: 12px; font: 13px var(--mono); }
+.note, .axis, .stage code, .method { color: var(--muted); font-size: 13px; }
+figure { margin-top: 14px; }
+figcaption { margin-bottom: 7px; }
+figcaption strong { font-size: 16px; }
+math { font-size: 17px; }
+math .total { color: var(--compute); font-weight: 700; }
+math annotation { display: none; }
+.samples math { math-style: normal; font-size: 16px; }
+.formulas { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 8px 0; }
+.formulas > span { min-width: 0; }
+.plot { position: relative; margin-right: 8px; }
+.lane { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr); }
+.stage { display: flex; gap: 5px; align-items: center; justify-content: space-between; padding-right: 10px; }
+.stage b { color: var(--tone); font-size: 14px; }
+.track {
+  position: relative;
+  height: 34px;
+  background: linear-gradient(to right, var(--rule) 1px, transparent 1px) 0 0 / var(--step) 100% repeat-x;
+  box-shadow: inset -1px 0 var(--rule);
+}
+.track::before {
+  position: absolute;
+  content: "";
+  inset: 3px 0;
+  background: color-mix(in srgb, var(--tone) 5%, transparent);
+}
+.block {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--tone) 23%, var(--paper));
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 55%, transparent);
+  font: 700 14px var(--mono);
+}
+.block.selected { background: var(--tone); color: white; }
+.block:hover { outline: 2px solid var(--tone); z-index: 1; }
+.axis { position: relative; margin-left: var(--gutter); height: 20px; font-family: var(--mono); }
+.axis span { position: absolute; transform: translateX(-50%); }
+.marker { position: absolute; inset: 0 0 20px var(--gutter); pointer-events: none; }
+.overlap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 1px dashed var(--ink);
+}
+.saved {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  padding-inline: 4px;
+  color: var(--input);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.saved::before, .saved::after { content: ""; flex: 1; border-top: 1px dashed currentColor; }
+.reading {
+  background: var(--rail);
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--input);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.reading p + p, details p + p { margin-top: 5px; }
+.reading b { color: var(--input); }
+.samples .note { margin-top: 5px; }
+.fields {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 1.6fr 1.6fr;
+  margin: 12px 0;
+}
+.fields label { font-size: 14px; font-weight: 600; min-width: 0; }
+input[type="text"] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  font: 15px var(--mono);
+  color: var(--input);
+}
+input[aria-invalid="true"] { border-color: var(--warn); background: var(--warn-soft); }
+#error { color: var(--warn); font-size: 14px; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+th:first-child { width: 24%; text-align: left; }
+thead { background: var(--rail); }
+td { font-family: var(--mono); }
+td:nth-child(3) { color: var(--compute); font-weight: 700; }
+.method { width: 44%; text-align: left; font-family: inherit; padding-left: 20px; }
+details { font-size: 14px; margin-top: 12px; overflow-wrap: anywhere; }
+summary { font-weight: 600; color: var(--compute); }
+details p { margin-top: 7px; }
+@media (max-width: 880px) {
+  .controls { gap: 8px 18px; }
+  #budget { margin-left: 0; }
+}
+@media (max-width: 660px) {
+  :root { --gutter: 68px; }
+  .stage { flex-direction: column; gap: 0; padding-right: 0; align-items: flex-start; justify-content: center; }
+  .stage b, .stage code { line-height: 1.25; font-size: 13px; }
+  .track { height: 38px; }
+  .overlap {
+    /* 为每一行的轮号留出空隙。 */
+    mask-image: repeating-linear-gradient(to bottom, black 0 10px, transparent 10px 28px, black 28px 38px);
+  }
+  .slot { display: block; margin: 0; line-height: 18px; }
+  .trace .choice > span { padding: 3px; }
+  .fields { grid-template-columns: 1fr 1fr; }
+  .fields label:first-child { grid-column: 1 / -1; }
+  .method { display: none; }
+  th:first-child { width: 42%; }
+  th, td { padding: 6px 3px; }
+}
+@media (max-width: 500px) {
+  :root { --gutter: 54px; }
+  body { font-size: 14px; }
+  .controls { display: grid; }
+  .controls .control { display: grid; grid-template-columns: 4em 1fr; }
+  .controls .choice { flex: 1; }
+  .controls .choice > span { padding-inline: 3px; }
+  .trace { display: block; }
+  .trace .options { margin-top: 4px; gap: 4px; }
+  .fields { grid-template-columns: 1fr; gap: 8px; }
+  figcaption strong { font-size: 14px; }
+  figcaption math { font-size: 15px; }
+  .block { font-size: 12px; border-radius: 2px; }
+  .axis { font-size: 11px; }
+  .stage code { font-size: 12px; }
+  .reading { padding: 8px; }
+  .saved { gap: 2px; padding-inline: 2px; font-size: 12px; }
+  #budget { font-size: 13px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span>图4.8-1</span> 单双缓冲与性能对照</h1>
+    <div class="row">
+      <p class="intro">两图固定对比串行与双槽理想重叠，使用假设时间单位。切换 B 看槽位复用与每核 UB 占用。</p>
+      <button type="button" id="reset">全部复位</button>
+    </div>
+  </header>
+  <section aria-label="一核 AbsDiff 流水时序">
+    <div class="controls">
+      <div class="control">
+        <span id="round-label">每核轮数</span>
+        <div class="options" id="rounds" role="radiogroup" aria-labelledby="round-label"></div>
+      </div>
+      <div class="control">
+        <span id="buffer-label">每队列</span>
+        <div class="options" id="buffers" role="radiogroup" aria-labelledby="buffer-label"></div>
+      </div>
+      <p id="budget"></p>
+    </div>
+    <div class="control trace">
+      <span id="trace-label">跟踪一轮</span>
+      <div class="options" id="trace" role="radiogroup" aria-labelledby="trace-label"></div>
+    </div>
+    <p class="note" id="legend"></p>
+    <figure aria-label="串行基线">
+      <figcaption class="row"><strong>串行基线</strong><span id="serial-total"></span></figcaption>
+      <div class="plot" id="serial"></div>
+    </figure>
+    <figure aria-label="理想重叠，按双缓冲排程">
+      <figcaption class="row"><strong>理想重叠 <span class="note">双槽参照</span></strong><span id="ideal-total"></span></figcaption>
+      <div class="plot" id="ideal"></div>
+    </figure>
+    <div class="reading" aria-live="polite" aria-atomic="true" id="schedule-reading"></div>
+    <p class="note" id="allocation"></p>
+  </section>
+
+  <section class="samples" aria-labelledby="samples-title">
+    <div class="row">
+      <h2 id="samples-title">再看设备任务耗时</h2>
+      <button type="button" id="restore">恢复样本</button>
+    </div>
+    <p class="note" id="sample-hint"></p>
+    <div class="fields">
+      <label>有效项数 N<input type="text" id="count" inputmode="numeric" aria-describedby="count-hint error"></label>
+      <label>基线组（μs）<input type="text" id="baseline" aria-describedby="sample-hint error"></label>
+      <label>候选组（μs）<input type="text" id="candidate" aria-describedby="sample-hint error"></label>
+    </div>
+    <span class="sr-only" id="count-hint"></span>
+    <p role="alert" id="error"></p>
+    <div id="results">
+      <table aria-label="两组假设样本的统计结果">
+        <thead><tr><th scope="col">指标</th><th scope="col">基线组</th><th scope="col">候选组</th><th scope="col" class="method">读法</th></tr></thead>
+        <tbody id="metrics"></tbody>
+      </table>
+      <div class="reading" id="comparison" aria-live="polite" aria-atomic="true">
+        <p><b>按中位数</b>　基线组记为 t₀，候选组记为 t₁，单位均为 μs。</p>
+        <p class="formulas">
+          <span>加速比
+          <math><semantics>
+            <mfrac><msub><mi>t</mi><mn>0</mn></msub><msub><mi>t</mi><mn>1</mn></msub></mfrac>
+            <annotation encoding="application/x-tex">\frac{t_0}{t_1}</annotation>
+          </semantics></math>
+          <code id="speedup"></code> 倍</span>
+          <span>耗时降幅
+          <math><semantics>
+            <mrow>
+              <mfrac>
+                <mrow><msub><mi>t</mi><mn>0</mn></msub><mo>−</mo><msub><mi>t</mi><mn>1</mn></msub></mrow>
+                <msub><mi>t</mi><mn>0</mn></msub>
+              </mfrac>
+              <mo>×</mo><mn>100</mn><mo>%</mo>
+            </mrow>
+            <annotation encoding="application/x-tex">\frac{t_0-t_1}{t_0}\times 100\%</annotation>
+          </semantics></math>
+          <code id="reduction"></code><span id="timing-note"></span></span>
+        </p>
+        <p id="comparison-note"></p>
+      </div>
+      <details>
+        <summary>均值、中位数和 P90 怎么算？</summary>
+        <p>均值是总耗时除以样本数。中位数取排序后居中的值，偶数个样本取中间两项的平均值。统计使用原始数值。展示时，相对差不超过 <code>Number.EPSILON</code> 的耗时按同一值显示。若舍入会掩盖两组差异，就保留两端的完整数值。</p>
+        <p id="percentile-rule"></p>
+        <div id="percentile-steps"></div>
+      </details>
+      <details>
+        <summary>有效带宽为什么用 N，访存量却用 P？</summary>
+        <div id="traffic"></div>
+      </details>
+    </div>
+  </section>
+</main>
+<script>
+'use strict';
+
+const ONE_ROUND = 1;
+const FOUR_ROUNDS = 4;
+const FIRST_ROUND = 0;
+const INITIAL_TRACE = 1;
+const SINGLE_BUFFER = 1;
+const DOUBLE_BUFFER = 2;
+const TILE_ITEMS = 16;
+const FP32_BYTES = 4;
+const QUEUES = [ 'x', 'y', 'z' ];
+const COPY_IN = {
+  name : '搬入',
+  op : 'CopyIn',
+  units : 3,
+  tone : 'var(--input)'
+};
+const COMPUTE = {
+  name : '计算',
+  op : 'Sub → Abs',
+  units : 5,
+  tone : 'var(--compute)'
+};
+const COPY_OUT = {
+  name : '搬出',
+  op : 'CopyOut',
+  units : 2,
+  tone : 'var(--output)'
+};
+const STAGES = [ COPY_IN, COMPUTE, COPY_OUT ];
+const LATENCY = STAGES.reduce((sum, stage) => sum + stage.units, 0);
+const PERIOD = Math.max(...STAGES.map(stage => stage.units));
+const PERCENT = 100;
+const byId = id => document.getElementById(id);
+const rounds = byId('rounds');
+const buffers = byId('buffers');
+const trace = byId('trace');
+
+function choices(group, values, current, label) {
+  group.innerHTML = values
+                        .map(value => `<label class="choice">
+       <input class="sr-only" type="radio" name="${group.id}" id="${group.id}-${
+                                 value}"
+          value="${value}" ${value === current ? 'checked' : ''}>
+       <span>${label(value)}</span>
+     </label>`).join('');
+}
+
+function selected(group) {
+  return Number(group.querySelector(':checked').value);
+}
+
+function traceChoices(count, slots, current) {
+  const indices = Array.from({length : count}, (_, index) => index);
+  choices(trace, indices, current,
+          index =>
+              `第 ${index} 轮<span class="slot">槽 ${index % slots}</span>`);
+  for (const index of indices) {
+    // 三段色块都能选中该轮，单独指定名称，避免读屏时重复播报。
+    byId(`trace-${index}`)
+        .setAttribute('aria-label', `第 ${index} 轮，槽 ${index % slots}`);
+  }
+}
+
+function segment(start, stage) { return {start, end : start + stage.units}; }
+
+// 按当前槽数推导最早排程。每条流水依次处理各轮，输入保留到计算结束，
+// 输出保留到搬出结束。每次只依赖前一轮和上一次使用同一槽位的那一轮。
+function earliestSchedule(count, slots) {
+  const jobs = [];
+  for (let index = FIRST_ROUND; index < count; ++index) {
+    const previous = jobs.at(-1);
+    const priorUse = index >= slots ? jobs[index - slots] : null;
+    const input = segment(
+        Math.max(previous?.[0].end ?? 0, priorUse?.[1].end ?? 0), COPY_IN);
+    const compute = segment(
+        Math.max(input.end, previous?.[1].end ?? 0, priorUse?.[2].end ?? 0),
+        COMPUTE);
+    const output =
+        segment(Math.max(compute.end, previous?.[2].end ?? 0), COPY_OUT);
+    jobs.push([ input, compute, output ]);
+  }
+  return jobs;
+}
+
+function schedule(count, slots) {
+  const serial = [];
+  const assignment = [];
+  for (let index = FIRST_ROUND; index < count; ++index) {
+    assignment.push(index % slots);
+    const load = segment(index * LATENCY, COPY_IN);
+    const vector = segment(load.end, COMPUTE);
+    serial.push([ load, vector, segment(vector.end, COPY_OUT) ]);
+  }
+  const ideal = earliestSchedule(count, DOUBLE_BUFFER);
+  const active =
+      slots === DOUBLE_BUFFER ? ideal : earliestSchedule(count, slots);
+  return {
+    serial,
+    ideal,
+    active,
+    assignment,
+    budget : QUEUES.length * slots * TILE_ITEMS * FP32_BYTES,
+    serialTime : serial.at(-1)[2].end,
+    idealTime : ideal.at(-1)[2].end
+  };
+}
+
+function interval({start, end}) { return `[${start},${end})`; }
+
+function drawPlot(element, jobs, current, limit, overlap) {
+  const position = time => `${PERCENT * time / limit}%`;
+  const range = ({start, end}) =>
+      `left:${position(start)};width:${position(end - start)}`;
+  const tracks = STAGES.map((stage, lane) => {
+    const blocks = jobs.map((job, index) => {
+      const block = job[lane];
+      const title = `第 ${index} 轮 · ${stage.op} ${interval(block)}`;
+      return `<label for="trace-${index}" class="block ${
+          index === current ? 'selected' : ''}"
+        style="${range(block)}" title="${title}">${index}</label>`;
+    });
+    return `<div class="lane" style="--tone:${stage.tone}">
+      <div class="stage"><b>${stage.name}</b><code>${
+        interval(jobs[current][lane])}</code></div>
+      <div class="track">${blocks.join('')}</div>
+      </div>`;
+  });
+  const ticks = [];
+  for (let time = 0; time <= limit; time += PERIOD) {
+    ticks.push(`<span style="left:${position(time)}">${time}</span>`);
+  }
+  const end = jobs.at(-1)[2].end;
+  const guide = overlap ? `<div class="marker" aria-hidden="true">
+    <span class="overlap" style="${range(overlap)}"></span>
+    <span class="saved" style="left:${position(end)};right:0">少 ${
+                              limit - end}</span>
+    </div>`
+                        : '';
+  element.style.setProperty('--step', position(PERIOD));
+  element.innerHTML =
+      tracks.join('') + guide + `<div class="axis">${ticks.join('')}</div>`;
+}
+
+// 四轮示例中第一次三段重叠发生在入 2、算 1、出 0 之间。
+function firstOverlap(ideal) {
+  if (ideal.length === ONE_ROUND)
+    return null;
+  const active = [ ideal[2][0], ideal[1][1], ideal[0][2] ];
+  return {
+    start : Math.max(...active.map(part => part.start)),
+    end : Math.min(...active.map(part => part.end))
+  };
+}
+
+function reuseNote(plan, slots, current) {
+  const {active, assignment} = plan;
+  const slot = assignment[current];
+  if (active.length === ONE_ROUND) {
+    return slots === SINGLE_BUFFER
+               ? '本核只用槽 0。改用双缓冲会增加队列占用，第二个槽仍闲置。'
+               : '本核只用槽 0，槽 1 闲置。多出的存储没有换来跨轮重叠。';
+  }
+  if (slots === SINGLE_BUFFER) {
+    const starts = active.slice(ONE_ROUND).map(([ input ]) => input.start);
+    const indices = starts.map((_, index) => index + ONE_ROUND);
+    return `假设单槽中的输入保留到计算结束，搬入间隔至少为 <code>${
+        COPY_IN.units} + ${COMPUTE.units} = ${
+        COPY_IN.units +
+        COMPUTE.units}</code>。第 ${indices.join('、')} 轮最早分别在 ${
+        starts.join('、')} 搬入。第 ${current} 轮的搬入区间为 <code>${
+        interval(active[current][0])}</code>。前轮搬出与后轮搬入仍可能重叠。`;
+  }
+  if (current < slots) {
+    return `第 ${current} 轮首次用槽 ${slot}。第 ${
+        current + slots} 轮可在时刻 ${
+        active[current][1]
+            .end} 复用它的输入槽，此时本轮刚开始从独立的输出槽搬出。`;
+  }
+  const prior = current - slots;
+  return `第 ${current} 轮在时刻 ${active[current][0].start} 复用第 ${
+      prior} 轮的输入槽 ${slot}。输出槽 ${slot} 要等第 ${prior} 轮在时刻 ${
+      active[prior][2].end} 搬出完，才可由本轮计算写入。`;
+}
+
+// 仅由固定运算符与排程数值生成，不拼入表单文本。
+function timeFormula(body, tex, total) {
+  return `<math><semantics>
+    <mrow>${body}<mo>=</mo><mn class="total">${total}</mn></mrow>
+    <annotation encoding="application/x-tex">${tex}=${total}</annotation>
+  </semantics></math>`;
+}
+
+function renderTotals(count, serialTime, idealTime) {
+  const units = STAGES.map(stage => stage.units);
+  const sum = units.map(value => `<mn>${value}</mn>`).join('<mo>+</mo>');
+  const remaining = count - ONE_ROUND;
+  byId('serial-total').innerHTML =
+      timeFormula(`<mn>${count}</mn><mo>×</mo><mo>(</mo>${sum}<mo>)</mo>`,
+                  String.raw`${count}\times(${units.join('+')})`, serialTime);
+  byId('ideal-total').innerHTML = timeFormula(
+      `<mn>${LATENCY}</mn><mo>+</mo><mn>${remaining}</mn><mo>×</mo><mn>${
+          PERIOD}</mn>`,
+      String.raw`${LATENCY}+${remaining}\times ${PERIOD}`, idealTime);
+}
+
+function renderSchedule() {
+  const count = selected(rounds);
+  const slots = selected(buffers);
+  const current = selected(trace);
+  const plan = schedule(count, slots);
+  const {serial, ideal, serialTime, idealTime, budget} = plan;
+  const overlap = firstOverlap(ideal);
+  byId('budget').innerHTML = `每核 UB <code>${QUEUES.length} × ${slots} × ${
+      TILE_ITEMS} × ${FP32_BYTES}</code> = <strong>${budget} B</strong>`;
+  renderTotals(count, serialTime, idealTime);
+  drawPlot(byId('serial'), serial, current, serialTime, null);
+  drawPlot(byId('ideal'), ideal, current, serialTime, overlap);
+  const concurrent =
+      overlap
+          ? `虚线框 <code>${
+                interval(
+                    overlap)}</code> 内，搬入第 2 轮、计算第 1 轮、搬出第 0 轮。首轮用 ${
+                LATENCY}，此后每隔 ${PERIOD} 完成一轮，间隔由最慢的计算决定。`
+          : `只有一轮，搬入、计算、搬出必须依次完成。两条时间线都用 ${
+                LATENCY}，没有下一轮可以提前搬入。`;
+  byId('schedule-reading').innerHTML =
+      `<p><b>${count} 轮对照</b>　${concurrent}</p>
+     <p><b>B=${slots} · ${budget} B</b>　${
+          reuseNote(plan, slots, current)}</p>`;
+}
+
+function resetSchedule() {
+  choices(rounds, [ ONE_ROUND, FOUR_ROUNDS ], FOUR_ROUNDS,
+          value => `${value} 轮`);
+  choices(buffers, [ SINGLE_BUFFER, DOUBLE_BUFFER ], SINGLE_BUFFER,
+          value => value === SINGLE_BUFFER ? `单缓冲 B=${value}`
+                                           : `双缓冲 B=${value}`);
+  traceChoices(FOUR_ROUNDS, SINGLE_BUFFER, INITIAL_TRACE);
+  renderSchedule();
+}
+
+byId('legend').textContent = `搬入 x、y 用 ${COPY_IN.units}，${COMPUTE.op} 用 ${
+    COMPUTE.units}，搬出 z 用 ${
+    COPY_OUT.units}。点色块选轮号，左侧读 [起点, 终点)。`;
+byId('allocation').textContent =
+    `每核只计 ${QUEUES.join('、')} 三条队列，每条 B 个槽，每槽 T=${
+        TILE_ITEMS} 项 FP32，每项 ${
+        FP32_BYTES} B。实际重叠还取决于依赖、带宽和同步。`;
+rounds.addEventListener('change', () => {
+  const count = selected(rounds);
+  traceChoices(count, selected(buffers),
+               count === ONE_ROUND ? FIRST_ROUND : INITIAL_TRACE);
+  renderSchedule();
+});
+buffers.addEventListener('change', () => {
+  traceChoices(selected(rounds), selected(buffers), selected(trace));
+  renderSchedule();
+});
+trace.addEventListener('change', renderSchedule);
+
+const DEFAULT_COUNT = 1048576;
+const MIN_COUNT = 1;
+const MAX_COUNT = 4194304;
+const BASELINE = [ 40, 41, 39, 40, 40 ];
+const CANDIDATE = [ 32, 31, 33, 32, 72 ];
+const MAX_SAMPLES = 50;
+const MIN_SAMPLES = 1;
+const INVALID_SAMPLE_COUNT = MAX_SAMPLES + 1;
+const POSITIVE_LOWER_BOUND = 0;
+const UNCHANGED = 0;
+const UNSIGNED_INTEGER = /^\d+$/;
+const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+const SAMPLE_SEPARATOR = /[,，、]/;
+const LIST_SEPARATOR = ', ';
+const ALIGNMENT_BYTES = 32;
+const ITEMS_PER_UNIT = ALIGNMENT_BYTES / FP32_BYTES;
+const FUSED_TRANSFERS = 3;
+const INTERMEDIATE_TRANSFERS = 2;
+const FUSED_BYTES = FUSED_TRANSFERS * FP32_BYTES;
+const SPLIT_BYTES = (FUSED_TRANSFERS + INTERMEDIATE_TRANSFERS) * FP32_BYTES;
+const BYTES_PER_US_PER_GBPS = 1000;
+const MEDIAN_PERCENT = 50;
+const TAIL_PERCENT = 90;
+const DISPLAY_DIGITS = 2;
+const DISPLAY_TIME_DIGITS = 15;
+const UNIT_SPEEDUP = 1;
+const UNIT_SCALE = 1;
+const DECIMAL_BASE = 10;
+const SCIENTIFIC_THRESHOLD = 1e7;
+const SMALLEST_DISPLAY = DECIMAL_BASE ** -DISPLAY_DIGITS;
+const formatter = new Intl.NumberFormat(
+    'zh-CN', {maximumFractionDigits : DISPLAY_DIGITS, useGrouping : false});
+const countField = byId('count');
+const baseField = byId('baseline');
+const candidateField = byId('candidate');
+const results = byId('results');
+const BASE_NAME = '基线组';
+const CANDIDATE_NAME = '候选组';
+const COUNT_HINT = `N 须为 ${MIN_COUNT} 至 ${
+    MAX_COUNT} 的整数。空输入不发任务，无法比较耗时。`;
+
+function format(value) {
+  const magnitude = Math.abs(value);
+  if (magnitude >= SCIENTIFIC_THRESHOLD ||
+      (magnitude && magnitude < SMALLEST_DISPLAY)) {
+    return value.toExponential(DISPLAY_DIGITS);
+  }
+  return formatter.format(value);
+}
+
+function positive(value) {
+  return Number.isFinite(value) && value > POSITIVE_LOWER_BOUND;
+}
+
+// 只在显示时消除例如 (0.1 + 0.2) / 2 与 0.15 之间的浮点尾差。
+function sameDisplayedTime(a, b) {
+  return Math.abs(a - b) <= Number.EPSILON * Math.max(a, b);
+}
+
+function displayTime(value) {
+  const shorter = Number(value.toPrecision(DISPLAY_TIME_DIGITS));
+  return positive(shorter) && sameDisplayedTime(value, shorter) ? shorter
+                                                                : value;
+}
+
+// 表格和算式共用同一对操作数。舍入改变了可见差值时，两端都保留原精度。
+function displayTimePair(before, after) {
+  if (sameDisplayedTime(before, after)) {
+    const common = displayTime(Math.min(before, after));
+    return [ common, common ];
+  }
+  const left = displayTime(before);
+  const right = displayTime(after);
+  return format(left - right) === format(before - after) ? [ left, right ]
+                                                         : [ before, after ];
+}
+
+function parseSamples(field, name, errors) {
+  const tokens = field.value.split(SAMPLE_SEPARATOR, INVALID_SAMPLE_COUNT)
+                     .map(token => token.trim());
+  const numbers = tokens.map(Number);
+  const valid =
+      numbers.length >= MIN_SAMPLES && numbers.length <= MAX_SAMPLES &&
+      tokens.every(token => DECIMAL.test(token)) && numbers.every(positive);
+  field.setAttribute('aria-invalid', String(!valid));
+  if (!valid) {
+    errors.push(`${name}请填 ${MIN_SAMPLES} 至 ${
+        MAX_SAMPLES} 个正数（μs），用逗号分隔，不能留空。`);
+  }
+  return numbers;
+}
+
+function percentile(sorted, percent) {
+  const lastIndex = sorted.length - 1;
+  const scaledRank = lastIndex * percent;
+  const rank = scaledRank / PERCENT;
+  const low = sorted[Math.floor(rank)];
+  const high = sorted[Math.ceil(rank)];
+  const fraction = (scaledRank % PERCENT) / PERCENT;
+  const value = low + (high - low) * fraction;
+  return {rank, low, high, fraction, value};
+}
+
+function compensatedMean(sorted) {
+  const largest = sorted.at(-1);
+  // 全部相同时直接取样本值，避免先乘后除带来的末位误差。
+  if (sorted[0] === largest)
+    return largest;
+
+  // 总和可能溢出时先归一化。Kahan 补偿项把每次加法的舍入误差带入下一项。
+  const scale =
+      largest >= Number.MAX_VALUE / sorted.length ? largest : UNIT_SCALE;
+  let sum = 0;
+  let correction = 0;
+  for (const value of sorted) {
+    const adjusted = value / scale - correction;
+    const next = sum + adjusted;
+    correction = (next - sum) - adjusted;
+    sum = next;
+  }
+  return (sum / sorted.length) * scale;
+}
+
+function statistics(items, values) {
+  const sorted = [...values ].sort((a, b) => a - b);
+  const mean = compensatedMean(sorted);
+  const median = percentile(sorted, MEDIAN_PERCENT).value;
+  const tail = percentile(sorted, TAIL_PERCENT);
+  const bandwidth = FUSED_BYTES * items / BYTES_PER_US_PER_GBPS / median;
+  return {sorted, mean, median, tail, bandwidth};
+}
+
+function compare(items, baseline, candidate) {
+  const base = statistics(items, baseline);
+  const trial = statistics(items, candidate);
+  const speedup = base.median / trial.median;
+  const reduction = (base.median - trial.median) / base.median * PERCENT;
+  const padded = Math.ceil(items / ITEMS_PER_UNIT) * ITEMS_PER_UNIT;
+  const valid =
+      [ base.mean, trial.mean, base.bandwidth, trial.bandwidth, speedup ].every(
+          positive) &&
+      Number.isFinite(reduction);
+  return {base, trial, speedup, reduction, padded, valid};
+}
+
+function metric(label, before, after, note) {
+  return `<tr><th scope="row">${label}</th><td>${before}</td>
+    <td>${after}</td><td class="method">${note}</td></tr>`;
+}
+
+function explainTail(name, {sorted, tail}, shown) {
+  const {low, high, fraction, rank, value} = tail;
+  const relation = shown === value ? '=' : '≈';
+  const step =
+      fraction
+          ? `${low} + ${fraction} × (${high} − ${low}) ${relation} ${shown}`
+          : String(shown);
+  return `<p><b>${name}</b>　升序为 <code>${sorted.join('、')}</code> μs。
+    位置 <code>${rank}</code>，P90 为 <code>${step}</code> μs。</p>`;
+}
+
+function describeChange(before, after) {
+  if (before === after)
+    return '相同';
+  return after < before ? '更短' : '更长';
+}
+
+function renderComparison(items, {base, trial, speedup, reduction, padded}) {
+  const means = displayTimePair(base.mean, trial.mean);
+  const [before, after] = displayTimePair(base.median, trial.median);
+  const tails = displayTimePair(base.tail.value, trial.tail.value);
+  byId('metrics').innerHTML = [
+    metric('均值（μs）', ...means, '所有耗时之和 ÷ 样本数，慢样本会拉高均值。'),
+    metric('中位数（μs）', before, after,
+           '按耗时排序后取中间值，观察典型延迟。'),
+    metric('P90（μs）', ...tails, '在排序后靠近慢端的位置插值，观察长尾。'),
+    metric('有效带宽（GB/s）', format(base.bandwidth), format(trial.bandwidth),
+           '用有效项的读写字节数和中位耗时计算。')
+  ].join('');
+  const match = before === after;
+  const ratio = !match && format(speedup) === String(UNIT_SPEEDUP)
+                    ? String(speedup)
+                    : format(speedup);
+  const drop = match ? UNCHANGED : reduction;
+  byId('speedup').textContent = `= ${before} ÷ ${after} = ${ratio}`;
+  byId('reduction').textContent =
+      `= (${before} − ${after}) ÷ ${before} = ${format(drop)}%`;
+  byId('timing-note').textContent =
+      drop < UNCHANGED ? '（负降幅表示耗时增加）' : '';
+  byId('comparison-note').innerHTML =
+      `与基线相比，候选组均值${describeChange(...means)}，中位数${
+          describeChange(before, after)}，P90 ${describeChange(...tails)}。
+    候选组最慢一次为 <b>${trial.sorted.at(-1)} μs</b>，保留该样本并复测长尾。`;
+  byId('percentile-steps').innerHTML =
+      explainTail(BASE_NAME, base, tails[0]) +
+      explainTail(CANDIDATE_NAME, trial, tails[1]);
+  byId('traffic')
+      .innerHTML = String.raw`<p>每项 FP32 读 x、y，写 z，有效字节数 <code>${
+      FUSED_BYTES} × ${items} = ${FUSED_BYTES * items}</code> B。
+    中位耗时 t 以 μs 计，有效带宽为
+    <math><semantics>
+      <mrow>
+        <mfrac>
+          <mrow><mn>${FUSED_BYTES}</mn><mi>N</mi></mrow>
+          <mrow><mn>${
+      BYTES_PER_US_PER_GBPS}</mn><msub><mi>t</mi><mtext>μs</mtext></msub></mrow>
+        </mfrac>
+        <mspace width="0.3em"></mspace><mtext>GB/s</mtext>
+      </mrow>
+      <annotation encoding="application/x-tex">\frac{${FUSED_BYTES}N}{${
+      BYTES_PER_US_PER_GBPS}t_{\mu\mathrm{s}}}\,\mathrm{GB/s}</annotation>
+    </semantics></math>。</p>
+    <p>基线组 <code>${FUSED_BYTES * items} ÷ (${BYTES_PER_US_PER_GBPS} × ${
+      before}) ≈ ${format(base.bandwidth)}</code> GB/s，
+    候选组 <code>${FUSED_BYTES * items} ÷ (${BYTES_PER_US_PER_GBPS} × ${
+      after}) ≈ ${format(trial.bandwidth)}</code> GB/s。</p>
+    <p>按 ${ITEMS_PER_UNIT} 项对齐并处理补齐区，<code>P = ⌈${items} ÷ ${
+      ITEMS_PER_UNIT}⌉ × ${ITEMS_PER_UNIT} = ${padded}</code>。
+    分步把差值写回 GM 再读出，逻辑访问量 <code>${SPLIT_BYTES}P = ${
+      SPLIT_BYTES * padded}</code> B。
+    融合把差值留在 UB，逻辑访问量 <code>${FUSED_BYTES}P = ${
+      FUSED_BYTES * padded}</code> B。
+    补齐部分不计入有效带宽，访问量之差也不能直接换算成耗时降幅。</p>`;
+}
+
+function updateSamples() {
+  const raw = countField.value.trim();
+  const items = Number(raw);
+  const validCount =
+      UNSIGNED_INTEGER.test(raw) && items >= MIN_COUNT && items <= MAX_COUNT;
+  countField.setAttribute('aria-invalid', String(!validCount));
+  const errors = validCount ? [] : [ COUNT_HINT ];
+  const baseline = parseSamples(baseField, BASE_NAME, errors);
+  const candidate = parseSamples(candidateField, CANDIDATE_NAME, errors);
+  if (!errors.length) {
+    const comparison = compare(items, baseline, candidate);
+    if (comparison.valid) {
+      renderComparison(items, comparison);
+    } else {
+      errors.push('耗时或组间差距超出可计算范围，请检查样本。');
+    }
+  }
+  results.hidden = Boolean(errors.length);
+  byId('error').textContent = errors.join(' ');
+}
+
+function restoreSamples() {
+  countField.value = DEFAULT_COUNT;
+  baseField.value = BASELINE.join(LIST_SEPARATOR);
+  candidateField.value = CANDIDATE.join(LIST_SEPARATOR);
+  for (const detail of results.querySelectorAll('details'))
+    detail.open = false;
+  updateSamples();
+}
+
+byId('count-hint').textContent = COUNT_HINT;
+byId('sample-hint').textContent =
+    `以下是排除预热后的假设样本（Task Duration），与上图相互独立。每组填 ${
+        MIN_SAMPLES} 至 ${MAX_SAMPLES} 个正数，用逗号分隔。`;
+byId('percentile-rule').innerHTML =
+    `按 <code>PERCENTILE.INC</code>，从零开始编号。P90 的位置为 <code>(样本数 − 1) × ${
+        TAIL_PERCENT /
+        PERCENT}</code>。位置有小数时，按小数部分在两侧样本之间线性插值。`;
+for (const field of [countField, baseField, candidateField]) {
+  field.addEventListener('input', updateSamples);
+}
+byId('restore').addEventListener('click', restoreSamples);
+function resetAll() {
+  resetSchedule();
+  restoreSamples();
+}
+byId('reset').addEventListener('click', resetAll);
+resetAll();
+</script>
+</body>
+</html>

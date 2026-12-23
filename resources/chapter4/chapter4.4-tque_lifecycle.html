@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图4.4-1 队列交接</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p { margin-top: 7px; color: var(--c4-muted); }
+.card {
+  background: var(--c4-surface);
+  border: 1px solid var(--c4-border);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  margin-bottom: 12px;
+}
+.card:last-child { margin-bottom: 0; }
+.toolbar, .heading, .group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.heading { justify-content: space-between; margin-bottom: 10px; }
+.controls label { font-weight: 700; }
+button, input, select { font: inherit; }
+button, input[type="number"], select {
+  min-height: 36px;
+  border: 1px solid var(--c4-border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  color: var(--c4-text);
+  background: var(--c4-surface);
+}
+button { cursor: pointer; }
+button:not(:disabled):hover { border-color: var(--c4-focus); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: #1959a0; color: #fff; border-color: #1959a0; font-weight: 700; }
+button.primary:not(:disabled):hover { background: #11457e; }
+button[aria-pressed="true"], button[aria-current="true"] {
+  background: var(--c4-x-soft);
+  border-color: var(--c4-x);
+  color: var(--c4-x);
+}
+:focus-visible { outline: 2px solid var(--c4-focus); outline-offset: 2px; }
+input[type="number"] { width: 82px; }
+input[type="range"] { min-width: 72px; flex: 1 1 160px; accent-color: var(--c4-focus); }
+small, .note { color: var(--c4-muted); font-size: 13px; }
+code, .number { font-family: var(--c4-mono); font-variant-numeric: tabular-nums; }
+.math { display: inline-block; max-width: 100%; color: var(--c4-text); }
+.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; color: var(--c4-muted); font-size: 13px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; inline-size: 12px; block-size: 12px; border-radius: 3px; }
+[hidden] { display: none !important; }
+@media (max-width: 500px) {
+  .wrap { padding-block: 16px; }
+  header { margin-bottom: 12px; }
+  .figure-number { display: block; margin: 0 0 5px; }
+  body { font-size: 14px; }
+}
+.progress { flex: 1 1 95px; display: flex; gap: 7px; align-items: center; min-width: 0; }
+progress { width: 100%; height: 10px; accent-color: var(--c4-focus); }
+.step { white-space: nowrap; color: var(--c4-muted); }
+.current {
+  margin-top: 10px; padding: 8px 10px; border-left: 3px solid var(--c4-x);
+  background: var(--c4-rail); border-radius: 0 7px 7px 0;
+}
+.current code { font-weight: 700; color: var(--c4-x); overflow-wrap: anywhere; }
+.current p { margin-top: 2px; }
+.route {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px;
+  margin-bottom: 12px; text-align: center;
+}
+.route div { position: relative; border: 1px solid var(--c4-border); border-radius: 8px; background: var(--c4-rail); padding: 5px; }
+.route div:not(:last-child)::after { content: "›"; position: absolute; inset-inline-end: -13px; top: 25%; color: var(--c4-muted); }
+.route strong, .route small { display: block; }
+.route .active { color: var(--c4-warn); background: var(--c4-warn-soft); border-color: var(--c4-warn); }
+.route .compute.active { color: var(--c4-z); background: var(--c4-z-soft); border-color: var(--c4-z); }
+.route .active small { color: inherit; }
+.lanes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.lane {
+  --c4-lane: var(--c4-x); --c4-lane-soft: var(--c4-x-soft);
+  min-width: 0; border: 1px solid var(--c4-border); border-top: 3px solid var(--c4-lane);
+  border-radius: 9px; padding: clamp(5px, 1.4vw, 12px);
+}
+.lane.y { --c4-lane: var(--c4-y); --c4-lane-soft: var(--c4-y-soft); }
+.lane.z { --c4-lane: var(--c4-z); --c4-lane-soft: var(--c4-z-soft); }
+.lane h3 { font-size: 17px; margin: 0; color: var(--c4-lane); }
+.lane h3 small { font: 12px var(--c4-mono); color: inherit; }
+.lane.active { border-color: var(--c4-lane); box-shadow: 0 0 0 1px var(--c4-lane); }
+.lane.blocked { border-color: var(--c4-bad); box-shadow: 0 0 0 1px var(--c4-bad); }
+.lane .holder, .lane .queue { padding: 5px; border-radius: 6px; text-align: center; margin-top: 6px; }
+.lane .holder { background: var(--c4-lane-soft); color: var(--c4-lane); }
+.lane .holder.idle { background: var(--c4-rail); color: var(--c4-muted); }
+.lane .queue { background: var(--c4-rail); border: 1px dashed var(--c4-border); }
+.lane .queue.occupied { background: var(--c4-lane-soft); border: 1px solid var(--c4-lane); color: var(--c4-lane); }
+.lane .queue strong, .lane .holder strong { display: block; line-height: 1.3; font-size: 13px; }
+.lifecycle { list-style: none; padding: 0; margin: 7px 0 0; }
+.lifecycle li { position: relative; padding: 3px 3px 3px 15px; font-size: clamp(11px, 2.8vw, 14px); color: var(--c4-muted); }
+.lifecycle li::before {
+  content: ""; position: absolute; left: 4px; top: .85em; width: 5px; height: 5px;
+  border-radius: 50%; background: var(--c4-border);
+}
+.lifecycle li.done::before, .lifecycle li.current-op::before { background: var(--c4-lane); }
+.lifecycle li.current-op { background: var(--c4-lane-soft); color: var(--c4-lane); border-radius: 5px; font-weight: 700; }
+.probe { margin-top: 12px; }
+.probe-result { margin-top: 5px; color: var(--c4-muted); min-height: 1.55em; }
+.probe-result.blocked { color: var(--c4-bad); }
+.source { margin-top: 8px; }
+@media (max-width: 420px) {
+  .lanes { gap: 5px; }
+  .lane h3 small { display: block; }
+  .lifecycle li { padding-inline-start: 8px; }
+  .lifecycle li::before { left: 1px; width: 4px; height: 4px; }
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1><span class="figure-number">图4.4-1</span> 队列交接</h1>
+    <p>沿源码单步执行。看队列里有没有可取的张量，以及它占用的 UB 缓冲何时释放。</p>
+  </header>
+
+  <section class="card controls" aria-label="控制源码演示">
+    <div class="toolbar">
+      <button type="button" id="prev">回退</button>
+      <button type="button" class="primary" id="next">单步执行</button>
+      <button type="button" id="reset">复位</button>
+      <div class="progress">
+        <progress id="progress" aria-label="演示进度"></progress>
+        <output id="step" class="number step"></output>
+      </div>
+    </div>
+    <div class="current" aria-live="polite" aria-atomic="true">
+      <code id="command"></code>
+      <p id="step-detail"></p>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="queue-title">
+    <div class="heading">
+      <h2 id="queue-title">单个 block 的三路队列</h2>
+      <small id="capacity"></small>
+    </div>
+    <div class="route" aria-label="搬入、计算和写回">
+      <div id="copy-in"><strong>搬入</strong><small>GM → UB</small></div>
+      <div id="compute" class="compute"><strong>Add</strong><small>UB 内计算</small></div>
+      <div id="copy-out"><strong>写回</strong><small>UB → GM</small></div>
+    </div>
+    <div id="lanes" class="lanes"></div>
+
+    <div class="probe">
+      <div class="toolbar">
+        <label for="probe-lane">探测队列</label>
+        <select id="probe-lane"></select>
+        <button type="button" id="probe">尝试提前出队</button>
+      </div>
+      <p id="probe-result" class="probe-result" role="status">探测只检查此刻有没有已入队的张量，演示仍停在当前步骤。</p>
+    </div>
+  </section>
+
+  <p class="note source">依据 <code>add_tpipe_tque/add_tpipe_tque.asc</code>。单步与出队拦截是教学检查，展示源码的逻辑顺序。</p>
+</main>
+<template id="lane-template">
+  <article class="lane">
+    <h3></h3>
+    <div class="queue"><small>队列占用</small><strong class="number"></strong></div>
+    <div class="holder"><small>UB 缓冲</small><strong></strong></div>
+    <ol class="lifecycle"></ol>
+  </article>
+</template>
+<script>
+'use strict';
+
+const BLOCK_LENGTH = 2048;
+const BLOCK_BYTES = BLOCK_LENGTH * Float32Array.BYTES_PER_ELEMENT;
+const QUEUE_DEPTH = 1;
+const BUFFER_COUNT = 1;
+const OCCUPIED = 1;
+const X = 'X';
+const Y = 'Y';
+const Z = 'Z';
+const INPUT_POSITION = 'VECIN';
+const OUTPUT_POSITION = 'VECOUT';
+const LANES = {
+    [X]: {queue: 'inQueueX', local: 'xLocal', position: INPUT_POSITION},
+    [Y]: {queue: 'inQueueY', local: 'yLocal', position: INPUT_POSITION},
+    [Z]: {queue: 'outQueueZ', local: 'zLocal', position: OUTPUT_POSITION},
+};
+const ALLOC = 'AllocTensor';
+const ENQUEUE = 'EnQue';
+const DEQUEUE = 'DeQue';
+const FREE = 'FreeTensor';
+const OPERATIONS = [ALLOC, ENQUEUE, DEQUEUE, FREE];
+const COPY_IN = 'copy-in';
+const COMPUTE = 'compute';
+const COPY_OUT = 'copy-out';
+const ROUTE_PHASES = [COPY_IN, COMPUTE, COPY_OUT];
+const FREE_BUFFER = '空闲';
+const ALLOCATED = '已分配';
+const COPIED_IN = '输入就绪';
+const QUEUED = '已入队';
+const HELD = '已出队';
+const COMPUTED = '结果就绪';
+const WRITTEN = '已写回';
+const INITIAL_COMMAND = 'TPipe.InitBuffer';
+const PROBE_HINT = '探测只检查此刻有没有已入队的张量，演示仍停在当前步骤。';
+
+function queueStep(lane, operation, state, detail)
+{
+    const {queue, local} = LANES[lane];
+    const hasArgument = operation === ENQUEUE || operation === FREE;
+    return {
+        command: queue + '.' + operation + '(' + (hasArgument ? local : '') + ')',
+        lane,
+        operation,
+        state,
+        detail,
+    };
+}
+
+const STEPS = [
+    queueStep(X, ALLOC, ALLOCATED, '从 X 队列的缓冲池领用一块 UB，队列里仍没有张量。'),
+    queueStep(Y, ALLOC, ALLOCATED, '从 Y 队列的缓冲池领用一块 UB。'),
+    {
+        command: 'DataCopy(xLocal, xGm, blockLength)',
+        lane: X,
+        state: COPIED_IN,
+        phase: COPY_IN,
+        detail: '当前分段的 X 从 GM 搬入 X 的 UB 缓冲。',
+    },
+    {
+        command: 'DataCopy(yLocal, yGm, blockLength)',
+        lane: Y,
+        state: COPIED_IN,
+        phase: COPY_IN,
+        detail: '当前分段的 Y 从 GM 搬入 Y 的 UB 缓冲。',
+    },
+    queueStep(X, ENQUEUE, QUEUED, 'X 张量入队，后续计算可以取用。'),
+    queueStep(Y, ENQUEUE, QUEUED, 'Y 张量入队，两路输入都已可取用。'),
+    queueStep(X, DEQUEUE, HELD, '计算阶段取走 X。X 队列变空，UB 缓冲仍由 xLocal 持有。'),
+    queueStep(Y, DEQUEUE, HELD, '计算阶段取走 Y。Y 队列变空，UB 缓冲仍由 yLocal 持有。'),
+    queueStep(Z, ALLOC, ALLOCATED, '领用 Z 的 UB 缓冲来存放 Add 结果。'),
+    {
+        command: 'Add(zLocal, xLocal, yLocal, blockLength)',
+        lane: Z,
+        state: COMPUTED,
+        phase: COMPUTE,
+        detail: 'Add 读取已出队的 X 和 Y，逐元素相加后将结果放进 Z 的 UB 缓冲。',
+    },
+    queueStep(Z, ENQUEUE, QUEUED, 'Z 张量入队，写回阶段可以取用。'),
+    queueStep(X, FREE, FREE_BUFFER, '计算已用完 X，释放 X 的 UB 缓冲。'),
+    queueStep(Y, FREE, FREE_BUFFER, '计算已用完 Y，释放 Y 的 UB 缓冲。'),
+    queueStep(Z, DEQUEUE, HELD, '写回阶段取走 Z。Z 队列变空，zLocal 仍持有结果。'),
+    {
+        command: 'DataCopy(zGm, zLocal, blockLength)',
+        lane: Z,
+        state: WRITTEN,
+        phase: COPY_OUT,
+        detail: '把 Z 的结果写回当前 block 的 GM 分段。',
+    },
+    queueStep(Z, FREE, FREE_BUFFER, '写回后释放 Z 缓冲，三路队列都为空，三块 UB 缓冲全空闲。'),
+];
+
+const find = id => document.getElementById(id);
+const ui = {};
+const probeResult = find('probe-result');
+const picker = find('probe-lane');
+const previous = find('prev');
+const next = find('next');
+let step = 0;
+let buffers = {};
+
+for (const [lane, {queue, position}] of Object.entries(LANES)) {
+    const card = find('lane-template').content.firstElementChild.cloneNode(true);
+    card.id = 'lane-' + lane;
+    card.classList.add(lane.toLowerCase());
+    const title = card.querySelector('h3');
+    const tag = document.createElement('small');
+    tag.textContent = position;
+    title.append(lane + ' ', tag);
+    title.title = queue;
+    const list = card.querySelector('ol');
+    const operations = {};
+    for (const operation of OPERATIONS) {
+        const marker = document.createElement('li');
+        const name = document.createElement('code');
+        name.textContent = operation;
+        marker.append(name);
+        list.append(marker);
+        operations[operation] = marker;
+    }
+    find('lanes').append(card);
+    picker.add(new Option(lane + ' · ' + position, lane));
+    ui[lane] = {card, operations, queue: card.querySelector('.queue'), holder: card.querySelector('.holder')};
+}
+
+function paint(stepNumber)
+{
+    step = stepNumber;
+    const executed = STEPS.slice(0, step);
+    const current = executed.at(-1);
+    buffers = Object.fromEntries(Object.keys(LANES).map(lane => [lane, FREE_BUFFER]));
+    executed.forEach(({lane, state}) => {
+        buffers[lane] = state;
+    });
+    for (const [lane, {card, operations, queue, holder}] of Object.entries(ui)) {
+        const state = buffers[lane];
+        const occupied = state === QUEUED;
+        card.classList.toggle('active', lane === current?.lane || current?.phase === COMPUTE);
+        card.classList.remove('blocked');
+        queue.classList.toggle('occupied', occupied);
+        queue.lastElementChild.textContent = (occupied ? OCCUPIED : 0) + ' / ' + QUEUE_DEPTH;
+        holder.classList.toggle('idle', state === FREE_BUFFER);
+        holder.lastElementChild.textContent = state;
+        for (const operation of OPERATIONS) {
+            const marker = operations[operation];
+            const isCurrent = current?.operation === operation && current.lane === lane;
+            marker.classList.toggle('current-op', isCurrent);
+            marker.classList.toggle(
+                'done', executed.some(action => action.operation === operation && action.lane === lane));
+        }
+    }
+    for (const phase of ROUTE_PHASES) {
+        find(phase).classList.toggle('active', current?.phase === phase);
+    }
+    find('progress').value = step;
+    find('step').textContent = step + ' / ' + STEPS.length;
+    find('command').textContent = current?.command ?? INITIAL_COMMAND;
+    find('step-detail').textContent = current?.detail ?? 'TPipe 已为各队列预留缓冲，等待 AllocTensor 领用。';
+    previous.disabled = step === 0;
+    next.disabled = step === STEPS.length;
+    probeResult.textContent = PROBE_HINT;
+    probeResult.classList.remove('blocked');
+}
+
+find('probe').addEventListener('click', () => {
+    const lane = picker.value;
+    const blocked = buffers[lane] !== QUEUED;
+    for (const [name, {card}] of Object.entries(ui)) {
+        card.classList.toggle('blocked', blocked && name === lane);
+    }
+    probeResult.classList.toggle('blocked', blocked);
+    probeResult.textContent = blocked ? '模拟拦截： ' + lane + ' 队列为空，须先 EnQue 才有张量可取。' :
+                                        lane + ' 队列有可取的张量，单步执行到 DeQue 时会取出。';
+});
+previous.addEventListener('click', () => paint(step - 1));
+next.addEventListener('click', () => paint(step + 1));
+find('reset').addEventListener('click', () => {
+    picker.value = X;
+    paint(0);
+});
+
+find('capacity').textContent =
+    '每队列深度 ' + QUEUE_DEPTH + ' · InitBuffer ' + BUFFER_COUNT + ' 块 · 每块 ' + BLOCK_BYTES + ' B';
+find('progress').max = STEPS.length;
+paint(0);
+</script>
+</body>
+</html>

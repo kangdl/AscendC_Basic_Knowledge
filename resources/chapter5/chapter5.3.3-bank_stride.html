@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图5.3.3-2 追踪同一次写入的八个 UB 地址</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { text-wrap:balance; font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+:root[data-embedded] h1 { display: none !important; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p { margin-top: 7px; color: var(--c4-muted); }
+.card {
+  background: var(--c4-surface);
+  border: 1px solid var(--c4-border);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  margin-bottom: 12px;
+}
+.card:last-child { margin-bottom: 0; }
+.toolbar, .heading, .group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.heading { justify-content: space-between; margin-bottom: 10px; }
+.controls label { font-weight: 700; }
+button, input, select { font: inherit; }
+button, input[type="number"], select {
+  min-height: 36px;
+  border: 1px solid var(--c4-border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  color: var(--c4-text);
+  background: var(--c4-surface);
+}
+button { cursor: pointer; }
+button:not(:disabled):hover { border-color: var(--c4-focus); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: #1959a0; color: #fff; border-color: #1959a0; font-weight: 700; }
+button.primary:not(:disabled):hover { background: #11457e; }
+button[aria-pressed="true"], button[aria-current="true"] {
+  background: var(--c4-x-soft);
+  border-color: var(--c4-x);
+  color: var(--c4-x);
+}
+body { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+:root[data-embedded] .wrap { padding: 10px; }
+.grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,178px),1fr));gap:12px }
+label { display:block }
+label select, label input { display:block;margin-top:5px }
+select,input,button { min-width:0;max-width:100%; }
+select,input { width:100% }
+select,button { min-height:42px; }
+input { margin:0;min-height:30px;accent-color:var(--c4-x) }
+.toolbar { margin-top:12px;justify-content:space-between }
+p { color:var(--c4-muted) }
+h2 { margin-bottom:10px }
+h3 { font-size:15px;margin:0 0 6px }
+.row { padding:12px;background:var(--c4-rail);border-radius:9px }
+.row + .row, .row + p, .grid + p { margin-top:10px }
+.box { border-radius:8px;padding:12px; }
+.box strong { display:block;font:700 1.27rem var(--c4-mono);margin-top:4px }
+.blue {color:var(--c4-x);background:var(--c4-x-soft)}
+.green {color:var(--c4-z);background:var(--c4-z-soft)}
+.gold {color:var(--c4-warn);background:var(--c4-warn-soft)}
+.red {color:var(--c4-bad);background:var(--c4-bad-soft)}
+.nums {font-family:var(--c4-mono);font-weight:700}
+.tip {font-size:14px}
+@media (max-width:500px){.grid{gap:8px}.toolbar{align-items:flex-start}.wrap{padding:12px}.row,.box{padding:10px} }
+:focus-visible {outline:3px solid var(--c4-focus);outline-offset:2px}
+
+
+.racks { display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin:12px 0 }
+.rack { background:var(--c4-rail);border:1px solid var(--c4-border);border-radius:7px;text-align:center;padding:6px 3px;display:flex;flex-direction:column;gap:3px;justify-content:end }
+.rack b {font-size:13px}
+.rack i {font:700 14px/1.45 var(--c4-mono);border-radius:4px}
+.rack .empty {color:var(--c4-muted)}
+#list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px}
+#list span {font-size:14px;border-radius:6px;background:var(--c4-rail);padding:7px}
+@media(max-width:500px){.racks{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+  <h1><span class="figure-number">图5.3.3-2</span>追踪同一次写入的八个 UB 地址</h1>
+  <p>步长 144、145、146、148 时，各有几个不同的 bank group 接到写请求？再看留给空隙的空间够不够。</p>
+</header>
+
+<form class="card controls">
+  <div class="grid">
+    <label>目的步长（32 B 块）<select id="stride"><option>144</option><option>145</option><option>146</option><option>147</option><option>148</option><option>152</option><option>160</option></select></label>
+    <label>起始组　<output for="origin" id="base"></output><input id="origin" type="range" min="0" max="15" value="0"></label>
+    <label>允许增加的空间<select id="budget"><option value="0">0 B</option><option value="256" selected>256 B</option><option value="512">512 B</option><option value="1024">1024 B</option><option value="4096">4096 B</option></select></label>
+  </div>
+  <div class="toolbar"><p class="tip">2201 · ND 转 NZ · 144 行 × 128 个 FP16</p><button type="button" id="resetButton">重置</button></div>
+</form>
+<section class="card">
+  <h2>哪个组收到多个目的块？</h2>
+  <p id="rule" class="nums"></p>
+  <div class="racks" id="racks"></div>
+  <p class="tip">G 是组号，彩色格是数据块编号。同组堆叠表示同一轮中多个写请求落到同组。</p>
+  <div id="list" style="margin-top:12px"></div>
+</section>
+<section class="card" aria-live="polite">
+  <h2>同时检查地址分布和空间</h2>
+  <div class="grid" id="totals"></div>
+  <p id="why"></p>
+  <p class="tip" style="margin-top:8px">只看八个目的块的写写冲突。假设起点可在不同组间选择，容量按同一目的布局单独计算。未计源数据、其他并发访问或重新排布开销。</p>
+</section>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const form = document.querySelector('form');
+form.addEventListener('submit', event => event.preventDefault());
+form.addEventListener('input', render);
+byId('resetButton').addEventListener('click', () => { form.reset(); render(); });
+
+const GROUP_COUNT = 16;
+const BLOCK_COUNT = 8;
+const BYTE_PER_BLOCK = 32;
+const FP16_BYTES = 2;
+const TILE_ROWS = 144;
+const TILE_COLS = 128;
+const ROW_BYTES = TILE_COLS * FP16_BYTES;
+function render() {
+  const stride = +byId('stride').value;
+  const start = +byId('origin').value;
+  const budget = +byId('budget').value;
+  const groups = Array.from({length: GROUP_COUNT}, () => []);
+  const rows = [];
+  for (let block=0; block<BLOCK_COUNT; ++block) {
+    const offset = block*stride;
+    const group = (start+offset)%GROUP_COUNT;
+    groups[group].push(block);
+    rows.push(`<span>块 ${block} · +${offset*BYTE_PER_BLOCK} B → G${group}</span>`);
+  }
+  byId('base').textContent = start;
+  byId('rule').textContent = `组号 = (${start} + 块号 × ${stride}) mod ${GROUP_COUNT}，每步前进 ${stride%GROUP_COUNT} 组`;
+  byId('racks').innerHTML = groups.map((items,id) => {
+    const cells = items.map(i=>`<i class="${items.length>1?'gold':'blue'}">${i}</i>`).join('');
+    return `<div class="rack">${cells || '<i class="empty">–</i>'}<b>G${id}</b></div>`;
+  }).join('');
+  byId('list').innerHTML = rows.join('');
+  const extra = (stride-TILE_ROWS)*ROW_BYTES;
+  const used = groups.filter(g => g.length).length;
+  const peak = Math.max(...groups.map(g => g.length));
+  const fits = extra <= budget;
+  byId('totals').innerHTML = `<div class="box blue">不同组<strong>${used} / ${GROUP_COUNT}</strong></div>
+    <div class="box ${peak>1?'gold':'green'}">同组最多收到<strong>${peak} 个块</strong></div>
+    <div class="box ${fits?'green':'red'}">额外分配<strong>+${extra} B</strong></div>`;
+  byId('why').textContent = `目的布局 ${stride} × ${TILE_COLS} × ${FP16_BYTES} = ${stride*ROW_BYTES} B。` +
+    (fits ? '增量在预算内。' : `还缺 ${extra-budget} B，不能只改地址。`) +
+    (peak>1 ? '仍有写写冲突。移动起始组只会平移分布，试让步长与组数互质。' :
+     '八个块分属不同组。还须检查实际布局、搬出和其他访问，组数不能直接换算为提速倍数。');
+}
+render();
+</script>
+</body>
+</html>

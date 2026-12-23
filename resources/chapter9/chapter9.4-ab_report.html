@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图9.4-1 跨形状的 A/B 调优报告（模拟）</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+:root[data-embedded] h1 { display: none !important; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p { margin-top: 7px; color: var(--c4-muted); }
+
+* { min-width: 0; overflow-wrap: anywhere; }
+.wrap { padding: clamp(10px, 2vw, 22px); }
+:root[data-embedded] .wrap { padding: 6px; }
+.card { padding: clamp(10px, 2vw, 18px); background: var(--c4-surface); border: 1px solid var(--c4-border); border-radius: 12px; }
+main,.stack { display:grid; gap:12px; }
+header { margin-bottom:0; }
+.controls { display:flex; gap:12px; align-items:end; flex-wrap:wrap; }
+.controls label { flex:1 1 150px; font-weight:600; }
+button,select,input { font:inherit; accent-color:var(--c4-x); }
+select,button { cursor:pointer; border-radius:8px; padding:6px 10px; min-height:40px; border:1px solid var(--c4-border); background:var(--c4-rail); color:inherit; }
+select, input[type=range] { display:block; margin:4px 0 0; width:100%; }
+button:hover { border-color:var(--c4-x); }
+:focus-visible { outline:3px solid var(--c4-focus); outline-offset:2px; }
+.muted,small { color:var(--c4-muted); font-size:14px; }
+p + p { margin-top:5px; }
+.status { padding:12px; border-radius:8px; color:var(--c4-z); background:var(--c4-z-soft); font-weight:bold; }
+.status.fail { color:var(--c4-bad); background:var(--c4-bad-soft); }
+.note { padding:12px; border-left:4px solid var(--c4-warn); background:var(--c4-warn-soft); color:var(--c4-warn); }
+.grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+@media(max-width:640px) { .grid {grid-template-columns:1fr;} .controls label {flex-basis:100%;} }
+
+.row {display:grid;grid-template-columns:2em minmax(0,1fr) 5.6em;gap:6px;align-items:center;}
+.track {background:var(--c4-rail);height:16px;border-radius:3px;}
+.fill {height:100%;border-radius:3px;background:var(--c4-x);}
+.alt .fill {background:var(--c4-y);}
+.num {font:600 14px var(--c4-mono);text-align:right;}
+#reports section {display:grid;gap:8px;align-content:start;}
+.report {padding:8px 0;border-bottom:1px solid var(--c4-border);}
+.report p {font-size:14px;margin-top:6px;}
+.sample {color:var(--c4-muted);font:13px/1.6 var(--c4-mono);}
+summary {cursor:pointer;}
+.align {display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;}
+input[type=checkbox] {width:18px;height:18px;vertical-align:middle;}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+<h1><span class="figure-number">图9.4-1</span>跨形状的 A/B 调优报告（模拟）</h1>
+<p>教学模拟 · 全部时长与指标为假设数据。两种形状均假设已支持。A 每轮 128 项，B 每轮 256 项，均为 8 个任务。</p>
+</header>
+<section class="card stack">
+<div class="controls">
+<label>报告线索<select id="scenario"><option value="move">搬运占比高</option><option value="wait">依赖等待多</option><option value="skew">核间负载不均</option></select></label>
+<label>投放策略<select id="policy"><option value="all">全部用 B</option><option value="split">短行 A、长行 B</option></select></label>
+<button type="button" id="reset">重置</button>
+</div>
+<div class="grid">
+<label>短行调用占比 <strong id="pct"></strong><input type="range" id="share" min="0" max="100" step="5" value="80"></label>
+<label>分支额外开销 <strong id="fee"></strong><input type="range" id="cost" min="0" max="1" value="0" step="0.05" disabled></label>
+</div>
+<label><input id="failed" type="checkbox"> 模拟 B 的长行正确性检查失败</label>
+</section>
+<div id="reports" class="grid"></div>
+<section class="card stack">
+<h2>按调用占比估算 · 每次调用</h2>
+<div id="weighted"></div>
+<p id="formula" class="muted"></p>
+<p class="status" id="verdict" role="status"></p>
+<p class="note" id="clue"></p>
+<p class="muted">教学门槛要求正确性通过、两种形状各自回退均不超过 5%、加权估算耗时下降。选分支时给每次调用加相同开销。分形状面板只显示原始 Kernel 数据。加权估算不是混合样本分位数。</p>
+</section>
+<section class="card stack">
+<h2>怎么算的</h2>
+<p class="muted">两块面板共享 P50 横轴。每组构造 10 个样本，按最近秩取 P50、P90、P99。这里 P99 就是最大值。有效带宽按两读一写、每项 6 B 计算。搬运与等待分别观察，可重叠，不相加。核差用最慢核时长与各核中位时长的比值表示。</p>
+<details><summary>查看模拟原始样本（微秒，已排序）</summary><div id="samples" class="sample"></div></details>
+</section>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const percent=100, rows=8, bytesPerItem=6, gbPerSecondScale=1000;
+const shortCols=512, longCols=2048, regressionLimit=5;
+const jitter=[-0.04,-0.03,-0.02,-0.01,0,0.01,0.02,0.03,0.05,0.1];
+const median=0.5, p90=0.9, p99=0.99;
+const precision=2, epsilon=1e-9;
+const fmt=n=>n.toFixed(precision);
+const profile=(time,move,wait,skew)=>({time,move,wait,skew});
+const scenarios={
+  move:{
+    short:[profile(2,64,10,1.04),profile(2.6,65,16,1.06)],
+    long:[profile(10,82,8,1.03),profile(8,80,6,1.03)],
+    clue:'长行搬运占比仍高，但有效带宽上升。查实际字节数、同机可达带宽和短行启动间隙，不能仅凭占比断定带宽已满。'
+  },
+  wait:{
+    short:[profile(2,42,32,1.02),profile(1.9,42,15,1.03)],
+    long:[profile(10,46,39,1.04),profile(9,48,18,1.03)],
+    clue:'等待和时间一起下降，核差变化小。看 trace 中的队列空档和相邻指令，确认等待有没有落在影响结束时间的路径上。'
+  },
+  skew:{
+    short:[profile(2,47,10,1.04),profile(2.4,46,11,1.31)],
+    long:[profile(10,55,9,1.06),profile(11,54,8,1.52)],
+    clue:'最慢核落后，而等待占比未上升。这里各核有效项本应相同。先核对各核开始时间、工作量和资源争用，不能直接认定是尾块。'
+  }
+};
+function bar(name,time,max,alt) {
+  return '<div class="row '+(alt?'alt':'')+'"><b>'+name+'</b><div class="track"><div class="fill" style="width:'+time/max*percent+'%"></div></div><span class="num">'+fmt(time)+' μs</span></div>';
+}
+function compute(data,cols) {
+  const samples=jitter.map(delta=>data.time*(1+delta)).sort((a,b)=>a-b);
+  const quantile=p=>samples[Math.ceil(p*samples.length)-1];
+  const mid=quantile(median);
+  return {...data,samples,mid,high:quantile(p90),tail:quantile(p99),
+          bandwidth:rows*cols*bytesPerItem/mid/gbPerSecondScale};
+}
+const change=(a,b)=>(b/a-1)*percent;
+function render() {
+  const scenario=scenarios[el('scenario').value];
+  const split=el('policy').value==='split';
+  const share=Number(el('share').value)/percent;
+  const cost=split?Number(el('cost').value):0;
+  el('cost').disabled=!split;
+  el('fee').textContent=split?fmt(cost)+' μs':'仅分支策略启用';
+  el('pct').textContent=el('share').value+'%';
+  const groups=[
+    {title:'短行',cols:shortCols,series:scenario.short.map(v=>compute(v,shortCols))},
+    {title:'长行',cols:longCols,series:scenario.long.map(v=>compute(v,longCols))}
+  ];
+  const max=Math.max(...groups.flatMap(g=>g.series.map(d=>d.mid)));
+  const raw=[];
+  const labels=['A','B'];
+  el('reports').innerHTML=groups.map(g=>{
+    const [a,b]=g.series;
+    const reports=g.series.map((d,i)=>{
+      raw.push('<p>'+g.title+' '+labels[i]+' · '+d.samples.map(fmt).join(' / ')+'</p>');
+      return '<div class="report">'+bar(labels[i],d.mid,max,i>0)+
+        '<p>P90 '+fmt(d.high)+' · P99 '+fmt(d.tail)+' μs</p><p>有效带宽 '+fmt(d.bandwidth)+' GB/s</p>'+
+        '<p>搬运 '+d.move+'% · 等待 '+d.wait+'% · 核差 '+fmt(d.skew)+' 倍</p></div>';
+    }).join('');
+    return '<section class="card"><h2>'+g.title+' ['+rows+', '+g.cols+'] · P50</h2>'+reports+
+      '<p>原始 B 耗时变化 '+fmt(change(a.mid,b.mid))+'%</p></section>';
+  }).join('');
+  el('samples').innerHTML=raw.join('');
+  const [shortA,shortB]=groups[0].series, [longA,longB]=groups[1].series;
+  const shortTime=(split?shortA.mid:shortB.mid)+cost;
+  const longTime=longB.mid+cost;
+  const estimate=(s,l)=>share*s+(1-share)*l;
+  const base=estimate(shortA.mid,longA.mid), candidate=estimate(shortTime,longTime);
+  const shortDelta=change(shortA.mid,shortTime), longDelta=change(longA.mid,longTime);
+  const scale=Math.max(base,candidate);
+  el('weighted').innerHTML=bar('A',base,scale,false)+bar('方案',candidate,scale,true);
+  el('formula').textContent=fmt(share)+' × '+fmt(shortTime)+' + '+fmt(1-share)+' × '+fmt(longTime)+' = '+fmt(candidate)+' μs。短行变化 '+fmt(shortDelta)+'%，长行变化 '+fmt(longDelta)+'%。';
+  const reasons=[];
+  if(el('failed').checked) reasons.push('正确性失败，停止放行');
+  if(shortDelta>regressionLimit+epsilon) reasons.push('短行回退超限');
+  if(longDelta>regressionLimit+epsilon) reasons.push('长行回退超限');
+  if(candidate>=base-epsilon) reasons.push('估算耗时未下降');
+  el('verdict').textContent='估算耗时变化 '+fmt(change(base,candidate))+'% · '+(reasons.length?reasons.join('，'):'满足模拟门槛，仍需实测复核');
+  el('verdict').classList.toggle('fail',reasons.length>0);
+  el('clue').textContent=scenario.clue;
+}
+const controls=document.querySelectorAll('select,input');
+controls.forEach(c=>c.oninput=render);
+el('reset').onclick=()=>{
+  document.querySelector('details').open=false;
+  controls.forEach(c=>{
+    if(c.tagName==='SELECT') c.selectedIndex=0;
+    else if(c.type==='checkbox') c.checked=c.defaultChecked;
+    else c.value=c.defaultValue;
+  });
+  render();
+};
+render();
+</script>
+</body>
+</html>

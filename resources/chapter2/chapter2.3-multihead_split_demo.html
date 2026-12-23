@@ -18,7 +18,7 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
   .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:16px; }
   .card h2 { font-size:15px; margin:0 0 10px; color:var(--accent); }
   .row { display:flex; flex-wrap:wrap; gap:16px; }
-  .col { flex:1 1 420px; min-width:420px; overflow-x:auto; }
+  .col { flex:1 1 420px; min-width:0; overflow-x:auto; }
   table.mat { border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:12px; }
   table.mat td, table.mat th { border:1px solid var(--line); padding:2px 6px; text-align:right; min-width:40px; }
   table.mat th { background:var(--bg); color:var(--muted); font-weight:600; text-align:center; }
@@ -32,7 +32,7 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
   label.chk { font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer; }
   .note { font-size:13px; color:var(--muted); margin-top:8px; }
   .step-label { font-size:13px; font-weight:600; margin:10px 0 4px; }
-  .headcard { border:1px solid var(--line); border-radius:10px; padding:10px 12px; flex:1 1 300px; min-width:290px; }
+  .headcard { border:1px solid var(--line); border-radius:10px; padding:10px 12px; flex:1 1 300px; min-width:0; overflow-x:auto; }
   .headcard h3 { margin:0 0 6px; font-size:13px; }
   .flow { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12px; font-family:Consolas,monospace; }
   .flow .fstep { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:3px 8px; }

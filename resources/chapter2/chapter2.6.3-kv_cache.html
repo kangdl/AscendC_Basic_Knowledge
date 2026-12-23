@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图2.6.3-1 KV 缓存占用</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+:root[data-embedded] h1 { display: none !important; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p { margin-top: 7px; color: var(--c4-muted); }
+.card {
+  background: var(--c4-surface);
+  border: 1px solid var(--c4-border);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  margin-bottom: 12px;
+}
+.card:last-child { margin-bottom: 0; }
+.toolbar, .heading, .group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.heading { justify-content: space-between; margin-bottom: 10px; }
+.controls label { font-weight: 700; }
+button, input, select { font: inherit; }
+button, input[type="number"], select {
+  min-height: 36px;
+  border: 1px solid var(--c4-border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  color: var(--c4-text);
+  background: var(--c4-surface);
+}
+button { cursor: pointer; }
+button:not(:disabled):hover { border-color: var(--c4-focus); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: #1959a0; color: #fff; border-color: #1959a0; font-weight: 700; }
+button.primary:not(:disabled):hover { background: #11457e; }
+button[aria-pressed="true"], button[aria-current="true"] {
+  background: var(--c4-x-soft);
+  border-color: var(--c4-x);
+  color: var(--c4-x);
+}
+:focus-visible { outline: 2px solid var(--c4-focus); outline-offset: 2px; }
+input[type="number"] { width: 82px; }
+input[type="range"] { min-width: 72px; flex: 1 1 160px; accent-color: var(--c4-focus); }
+small, .note { color: var(--c4-muted); font-size: 13px; }
+
+:root[data-embedded] .wrap { padding: 8px; }
+body { overflow-wrap: anywhere; }
+label { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+p + p, h2 + p, .toolbar + p { margin-top: 8px; }
+button, select, input { max-width: 100%; min-width: 0; }
+.result { font-weight: 700; color: var(--c4-z); background: var(--c4-z-soft); padding: 10px; border-radius: 8px; }
+.warn { color: var(--c4-warn); background: var(--c4-warn-soft); padding: 10px; border-radius: 8px; }
+.cells { display: grid; gap: 4px; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); margin-block: 10px; }
+.cell { color: var(--c4-x); background: var(--c4-x-soft); border-radius: 5px; padding: 6px 0; text-align: center; font: 600 15px/1.5 var(--c4-mono); }
+.cell.linked { color: var(--c4-y); background: var(--c4-y-soft); border: 1px dashed var(--c4-y); }
+.cell.current { color: white; background: var(--c4-x); border: 1px solid var(--c4-x); }
+.cell.unused { color: var(--c4-muted); background: var(--c4-rail); text-decoration: line-through; }
+.cell.wrong { box-shadow: inset 0 0 0 2px var(--c4-bad); color: var(--c4-bad); }
+.pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+@media (max-width: 570px) {
+  .pair { grid-template-columns: 1fr; gap: 6px; }
+  .wrap { padding: 12px 8px; }
+  .card { padding: 10px; }
+  .cells { gap: 3px; }
+}
+
+.track { background: var(--c4-rail); height: 18px; border-radius: 4px; overflow: hidden; margin: 4px 0 12px; }
+.bar { background: var(--c4-x); height: 100%; }
+#payload { background: var(--c4-y); }
+#allocation { background: var(--c4-warn); }
+#groups { --cols: 8; }
+#groups .cell { font-size: 13px; }
+#length { width: 112px; }
+@media (max-width: 440px) { #groups { --cols: 4; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header><h1><span class="figure-number">图2.6.3-1</span>KV 缓存占用</h1>
+    <p>一条序列，32 层，每层 32 个查询头，K 和 V 每头各 128 个数。改变共享方式，看看实际要存几份。</p>
+  </header>
+  <section class="card">
+    <div class="heading">
+      <h2>改变一项，先估再算</h2>
+      <button id="reset">重置</button>
+    </div>
+    <div class="toolbar">
+      <label>序列长度<input id="length" type="number" required></label>
+      <label>KV 头数<select id="heads"></select></label>
+      <label>每元素<select id="type"><option>BF16</option><option>INT8</option></select></label>
+    </div>
+    <div class="toolbar" style="margin-top:10px">
+      <button id="next">追加 1 个 token</button>
+      <button id="edge" class="primary">跨过块边界</button>
+      <button id="long">10 万个 token</button>
+    </div>
+    <p id="limit" class="note"></p>
+    <p id="error" role="alert" class="warn" hidden></p>
+  </section>
+  <div id="results">
+    <section class="card">
+      <h2 id="mode"></h2>
+      <div id="groups" class="cells" aria-hidden="true"></div>
+      <p id="share"></p>
+    </section>
+    <section class="card" aria-live="polite">
+      <h2>从一对 K、V 算到整条序列</h2>
+      <p id="count" class="number"></p>
+      <p id="bytes" class="result"></p>
+      <p id="baseLabel"></p>
+      <div class="track"><div class="bar" id="baseline"></div></div>
+      <p id="payloadLabel"></p>
+      <div class="track"><div class="bar" id="payload"></div></div>
+      <p id="allocationLabel"></p>
+      <div class="track"><div class="bar" id="allocation"></div></div>
+      <p class="note">三条色带按同一比例绘制，每次以最长一条为满格。只算 KV 数据，不含权重、页表、量化参数与临时区。</p>
+    </section>
+    <section class="card">
+      <h2>最后一块 · 每块容纳 16 个 token</h2>
+      <div id="tail" class="cells" style="--cols: 4" aria-hidden="true"></div>
+      <p id="waste"></p>
+      <p class="note">数字是从零开始的 token 下标，空位也会占用空间。这里假设每层独立按整块分配，没有跨请求共享。容量比例不能换算为吞吐提升。</p>
+    </section>
+  </div>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const queryHeads = 32;
+const layers = 32;
+const headWidth = 128;
+const vectorsPerPair = 2;
+const blockTokens = 16;
+const bytesPerElement = { BF16: 2, INT8: 1 };
+const singleGroup = 1;
+const groupOptions = Array.from({ length: Math.log2(queryHeads) + 1 }, (_, exponent) => 2 ** exponent);
+const alternatingStyles = ['current', 'linked'];
+const defaultGroups = 8;
+const defaultType = 'BF16';
+const initialLength = 4096;
+const longLength = 100000;
+const minLength = 1;
+const maxLength = 131072;
+const percent = 100;
+const bytesPerBinaryUnit = 1024;
+const displayDigits = 3;
+const number = n => n.toLocaleString('en-US');
+const size = n => {
+  const names = ['B', 'KiB', 'MiB', 'GiB'];
+  let index = 0;
+  while (n >= bytesPerBinaryUnit && index < names.length - 1) {
+    n /= bytesPerBinaryUnit;
+    index++;
+  }
+  return Number(n.toFixed(displayDigits)) + ' ' + names[index];
+};
+const lengthField = el('length');
+lengthField.min = minLength;
+lengthField.max = maxLength;
+const heads = el('heads');
+heads.replaceChildren(...groupOptions.map(n => new Option(n, n)));
+el('limit').textContent = '图中长度可取 ' + minLength + ' 到 ' + maxLength + ' 的整数。此范围只用于演算。';
+function cell(label, style) {
+  const span = document.createElement('span');
+  span.className = 'cell ' + style;
+  span.textContent = label;
+  return span;
+}
+function render() {
+  const n = lengthField.valueAsNumber;
+  const invalid = !lengthField.validity.valid || !Number.isInteger(n);
+  el('error').hidden = !invalid;
+  el('results').hidden = invalid;
+  el('next').disabled = invalid || n >= maxLength;
+  if (invalid) {
+    el('error').textContent = '长度应为 ' + minLength + ' 到 ' + maxLength + ' 的整数。可点重置恢复。';
+    return;
+  }
+  const g = Number(heads.value);
+  const groupSize = queryHeads / g;
+  const mode = g === queryHeads ? 'MHA' : g === singleGroup ? 'MQA' : 'GQA';
+  el('mode').textContent = mode + ' · ' + g + ' 组 K/V，每组服务 ' + groupSize + ' 个查询头';
+  el('groups').replaceChildren(...Array.from({ length: queryHeads }, (_, head) => {
+    const group = Math.floor(head / groupSize);
+    return cell('Q' + head + '→' + group, alternatingStyles[group % alternatingStyles.length]);
+  }));
+  el('share').textContent = '箭头右侧是 KV 组号。' + (groupSize === 1 ? '每个查询头单独保存 K 和 V。' :
+    'Q0 到 Q' + (groupSize - 1) + ' 共享第 0 组，查询向量可以不同。');
+  const width = bytesPerElement[el('type').value];
+  const perToken = vectorsPerPair * layers * g * headWidth;
+  const tokenBytes = perToken * width;
+  const total = n * tokenBytes;
+  const mha = total * groupSize;
+  const blocks = Math.ceil(n / blockTokens);
+  const reserved = blocks * blockTokens * tokenBytes;
+  const free = blocks * blockTokens - n;
+  el('count').textContent = [vectorsPerPair, layers, g, headWidth].join(' × ') + ' = ' +
+    number(perToken) + ' 个元素/token，全模型每 token 占 ' + size(tokenBytes) + '。';
+  el('bytes').textContent = number(n) + ' × ' + number(perToken) + ' = ' + number(n * perToken) +
+    ' 个元素，乘 ' + width + ' 字节 = ' + number(total) + ' B。';
+  el('baseLabel').textContent = '同类型 MHA 有效数据 · ' + size(mha);
+  el('payloadLabel').textContent = '当前有效数据 · ' + size(total) + '，占 MHA 的 ' + (groupSize === 1 ? '全部' : '1/' + groupSize);
+  el('allocationLabel').textContent = '当前按块分配 · ' + size(reserved);
+  const scale = Math.max(reserved, mha);
+  for (const [key, value] of Object.entries({ baseline: mha, payload: total, allocation: reserved })) {
+    el(key).style.width = value / scale * percent + '%';
+  }
+  el('tail').replaceChildren(...Array.from({ length: blockTokens }, (_, slot) => {
+    const token = (blocks - 1) * blockTokens + slot;
+    return token < n ? cell(token, 'current') : cell('空', 'unused');
+  }));
+  el('waste').textContent = '每层 ' + number(blocks) + ' 块，末块空 ' + free + ' 个位置，所有层共空置 ' +
+    size(free * tokenBytes) + '。' + (free ? '继续追加时先填空位。' : '再追加一个就要新分配整块。');
+}
+function setLength(value) {
+  lengthField.value = value;
+  render();
+}
+function reset() {
+  heads.value = defaultGroups;
+  el('type').value = defaultType;
+  setLength(initialLength);
+}
+lengthField.oninput = render;
+heads.onchange = render;
+el('type').onchange = render;
+el('next').onclick = () => setLength(lengthField.valueAsNumber + 1);
+el('edge').onclick = () => setLength(blockTokens + 1);
+el('long').onclick = () => setLength(longLength);
+el('reset').onclick = reset;
+reset();
+</script>
+</body>
+</html>

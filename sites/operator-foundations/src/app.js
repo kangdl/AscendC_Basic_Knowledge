@@ -8,6 +8,17 @@ const dialog = document.querySelector('#search-dialog');
 const searchInput = dialog.querySelector('input');
 const searchResults = dialog.querySelector('#search-results');
 const mobileNav = matchMedia('(max-width: 850px)');
+const chapterCount = guides.filter((guide) => guide.number).length;
+const attentionChapter = 'transformer';
+const tensorStart = '#models/s-1.4';
+const a2AfterDeployment = [['#tools/s-9.2.2.1', '9.2.2.1 调用 aclnn'], ['#tools/s-9.3', '9.3 回归']];
+const learningPaths = [
+  ['快速入门', [[tensorStart, '1.4 张量'], ['#architecture/s-5.1', '5.1 硬件'], ['#ascendc', '4 绝对差'], ['#tools/s-9.1', '9.1 编译部署']], a2AfterDeployment],
+  ['算子开发', [['#ascendc', '4 实现'], ['#architecture', '5 架构'], ['#quantization', '6 精度'], ['#tiling', '7 分块'], ['#tools', '9 调测']]],
+  ['模型计算', [['#models', '1 神经网络'], ['#transformer', '2 Transformer'], ['#tiling/s-7.6', '7.6 注意力分块']]],
+  ['性能调优', [['#architecture', '5 数据通路'], ['#tiling', '7 分块优化'], ['#tools/s-9.2', '9.2 性能采集']]],
+  ['Triton 选修', [['#triton', '3 环境与入门'], ['#triton/s-3.3', '3.3 编程模型'], ['#triton/s-3.4', '3.4 算子实例']]],
+];
 let route;
 let searchOpener;
 const expandedBranches = new Set();
@@ -149,15 +160,14 @@ function updateAttention(figure, token) {
 }
 
 function showRoadmap() {
-  const stages = [
-    ['理解模型计算', guides.slice(0, 2)],
-    ['学习算子实现', guides.slice(2, 4)],
-    ['理解硬件与优化', guides.slice(4, -1)],
-  ];
-  const links = (chapters) => chapters.map((guide) => '<a href="#' + guide.id + '">' + escape(guide.title) + '</a>').join('');
-  return '<section class="roadmap" aria-labelledby="roadmap-title"><h2 id="roadmap-title">学习路线</h2><ol>' +
-    stages.map(([label, chapters]) => '<li><strong>' + label + '</strong><div>' + links(chapters) + '</div></li>').join('') +
-    '</ol><div class="roadmap-reference"><span>遇到数学概念时</span>' + links(guides.slice(-1)) + '</div></section>';
+  const links = (steps) => steps.map(([href, label]) => '<a href="' + href + '">' + escape(label) + '</a>').join('');
+  const rows = learningPaths.map(([goal, steps, followUp]) => {
+    const continuation = followUp ? '<div><span>A2 部署后</span>' + links(followUp) + '</div>' : '';
+    return '<li><strong>' + escape(goal) + '</strong><div>' + links(steps) + '</div>' + continuation + '</li>';
+  });
+  return '<nav class="roadmap" aria-labelledby="roadmap-title"><h2 id="roadmap-title">学习路线</h2><ul>' +
+    rows.join('') + '</ul><div class="roadmap-reference"><span>随手查阅</span>' +
+    '<a href="#cannbot">8 候选方案审查</a><a href="#math">数学附录</a></div></nav>';
 }
 
 function showHome() {
@@ -166,10 +176,10 @@ function showHome() {
     '<h3>' + escape(guide.title) + '</h3><p>' + escape(guide.summary) + '</p></a>').join('');
   main.innerHTML = '<div class="home"><section class="hero" aria-labelledby="home-title">' +
     '<div class="hero-copy"><h1 id="home-title">算子基础知识</h1>' +
-    '<p>面向算子开发新人的入门知识库。从理解模型计算，到编写算子、分析硬件与优化性能。</p>' +
-    '<div class="hero-actions"><a class="button primary" href="#models">开始学习</a><a class="button secondary" href="#curriculum">浏览章节</a></div></div>' +
+    '<p>第一次写 Ascend C 算子？从一个张量下标出发，跟着一对温度数据走完搬运、计算和写回，再动手找出第一个算错的位置。</p>' +
+    '<div class="hero-actions"><a class="button primary" href="' + tensorStart + '">从张量开始</a><a class="button secondary" href="#curriculum">浏览章节</a></div></div>' +
     showRoadmap() + '</section><section id="curriculum" class="curriculum" aria-labelledby="curriculum-title">' +
-    '<header class="section-heading"><h2 id="curriculum-title">章节导览</h2><span>7 章 + 数学附录</span></header>' +
+    '<header class="section-heading"><h2 id="curriculum-title">章节导览</h2><span>' + chapterCount + ' 章 + 数学附录</span></header>' +
     '<div class="chapter-grid">' + cards + '</div></section>' +
     '<footer class="site-footer">算子研习册</footer></div>';
 }
@@ -216,18 +226,28 @@ function breadcrumb(items, label) {
     '<li aria-current="page">' + escape(label) + '</li></ol></nav>';
 }
 
+function guideText(index, text) {
+  const guide = guides[index];
+  // 只链接本章目录中确实存在的编号，附录沿用自己的编号体系。
+  return escape(text).replace(/\b\d+(?:\.\d+)+\b/g, (number) => {
+    const section = contents[index].byId.get('s-' + number);
+    return section ? '<a href="' + chapterHref(guide.id, section.id) + '" aria-label="' +
+      escape(section.title) + '">' + number + '</a>' : number;
+  });
+}
+
 function showChapter(index) {
   const guide = guides[index];
   const entry = book[index];
   const topics = contents[index].children.get(null) ?? [];
-  const note = guide.id === 'triton' ? '原稿教程 + 入门导读' :
-    entry.sections.length ? '原稿提纲 + 入门导读' : '入门导读 · 原稿仅列章名';
+  const diagram = guide.id === attentionChapter ? attentionDemo() :
+    (guide.diagram ? showFlow(guide.diagram) : '');
   const prev = guides[index - 1];
   const next = guides[index + 1];
   articleLayout(breadcrumb([['#curriculum', '章节导览']], chapterNumber(guide)) +
-    '<header class="article-heading"><h1>' + escape(guide.title) + '</h1><p>' + escape(guide.intro) + '</p><span class="source-note">' + note + '</span></header>' +
+    '<header class="article-heading"><h1>' + escape(guide.title) + '</h1><p>' + guideText(index, guide.intro) + '</p></header>' +
     (topics.length ? '<section id="full-chapter"><h2>本章小节</h2>' + topicList(index, topics) + '</section>' : '') +
-    '<section id="guide"><h2>入门图解</h2>' + (guide.diagram ? showFlow(guide.diagram) : attentionDemo()) + showTable(guide) + '</section>' +
+    '<section id="guide"><h2>入门图解</h2>' + diagram + showTable(guide) + '</section>' +
     (entry.html ? '<section class="prose">' + entry.html + '</section>' : '') +
     '<section id="exercise"><h2>动手想一想</h2><details class="exercise"><summary>' + escape(guide.exercise[0]) +
     '</summary><p>' + escape(guide.exercise[1]) + '</p></details></section>' +
@@ -264,11 +284,9 @@ function showTopic(index, page) {
 
   const lead = guide.topics?.[page.id];
   const subsections = renderSubsections(subsectionList, 2);
-  const allOutline = anchors.length && anchors.every((section) => !section.html);
-  const status = allOutline ? '<p class="section-status">以下小节为原稿提纲。</p>' : '';
-  const prose = (lead ? '<p>' + escape(lead) + '</p>' : '') + page.html + status + subsections;
+  const prose = (lead ? '<p class="topic-lead">' + guideText(index, lead) + '</p>' : '') + page.html + subsections;
   const body = '<header class="article-heading topic-heading"><h1>' + escape(page.title) + '</h1></header>' +
-    (prose ? '<section class="prose' + (allOutline ? ' outline-prose' : '') + '">' + prose + '</section>' : '') +
+    (prose ? '<section class="prose">' + prose + '</section>' : '') +
     (linkedPages.length ? '<section id="topic-list"><h2>小节目录</h2>' + topicList(index, linkedPages) + '</section>' : '');
   articleLayout(breadcrumb([['#curriculum', '章节导览'], [chapterHref(guide.id), guide.title],
     ...trail.map((section) => [chapterHref(guide.id, section.id), section.title])], page.id.slice(2)) + body +
@@ -278,16 +296,27 @@ function showTopic(index, page) {
     anchors.filter((section) => section.parentId === page.id).map((section) => tocLink(guide.id, section.id, section.title)).join(''));
 }
 
+// 过长的公式保留可读字号，剩余部分在公式内横向滚动。
+const minimumFormulaScale = 0.85;
 function fitFormula(block) {
   const formula = block.firstElementChild;
   formula.style.zoom = 1;
   const width = formula.getBoundingClientRect().width;
   if (width > block.clientWidth && block.clientWidth > 0) {
-    formula.style.zoom = block.clientWidth / width;
+    formula.style.zoom = Math.max(minimumFormulaScale, block.clientWidth / width);
   }
+  if (block.scrollWidth > block.clientWidth) block.tabIndex = 0;
+  else block.removeAttribute('tabindex');
 }
 
 function mountResource(frame) {
+  const link = document.createElement('a');
+  link.href = frame.src;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = '单独打开';
+  link.setAttribute('aria-label', '在新窗口打开' + frame.title);
+  frame.closest('figure').querySelector('figcaption').append(link);
   frame.addEventListener('load', () => {
     if (!frame.isConnected || !frame.contentDocument) return;
     const { documentElement, body } = frame.contentDocument;
@@ -399,7 +428,9 @@ sidebar.addEventListener('click', (event) => {
 });
 document.querySelector('[data-search]').addEventListener('click', openSearch);
 document.querySelector('#close-search').addEventListener('click', () => dialog.close());
-dialog.addEventListener('close', () => searchOpener?.focus());
+dialog.addEventListener('close', () => {
+  if (document.activeElement === document.body) searchOpener?.focus({ preventScroll: true });
+});
 searchInput.addEventListener('input', renderSearch);
 searchInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') searchResults.querySelector('a')?.click();

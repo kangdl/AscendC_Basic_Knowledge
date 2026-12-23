@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图7.3.3-1 FP16 分块安全检查器</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-invalid: #63408e;
+  --c4-invalid-soft: #f3ebfb;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+:root[data-embedded] h1 { display: none !important; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p, .muted { color:var(--c4-muted); margin-top:6px }
+body { overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.card { margin-top:14px; padding:clamp(12px,2vw,20px); border:1px solid var(--c4-border); background:var(--c4-surface); border-radius:14px }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:12px; margin-block:12px }
+.grid>* { min-width:0 }
+label { display:block; font-size:14px; font-weight:600 }
+input, select, button { font:inherit; color:inherit; border-radius:8px; border:1px solid var(--c4-border); background:var(--c4-surface); padding:8px 10px; min-height:42px; max-width:100% }
+input:not([type=checkbox]), select { display:block; width:100%; margin-top:4px }
+input { font-family:var(--c4-mono) }
+input[type=checkbox] { min-height:0; accent-color:var(--c4-x) }
+button { cursor:pointer; color:var(--c4-x); font-weight:600; background:var(--c4-x-soft); border-color:transparent }
+button:hover { border-color:currentColor }
+button.primary { color:white; background:var(--c4-x) }
+:focus-visible { outline:3px solid var(--c4-focus); outline-offset:2px }
+.actions { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-top:12px }
+.note, .good, .bad, .hint { padding:10px 12px; border-radius:8px; margin-top:10px }
+.note { color:var(--c4-x); background:var(--c4-x-soft) }
+.good { color:var(--c4-z); background:var(--c4-z-soft) }
+.bad { color:var(--c4-bad); background:var(--c4-bad-soft) }
+.hint { color:var(--c4-warn); background:var(--c4-warn-soft) }
+.track { display:flex; background:var(--c4-rail); border:1px solid var(--c4-border); height:14px; border-radius:5px; overflow:hidden; margin:6px 0 }
+.fill { background:var(--c4-x) }
+.tail { background:var(--c4-y) }
+.danger { background:var(--c4-bad) }
+.mono { font-family:var(--c4-mono) }
+.row { padding:10px 0; border-bottom:1px solid var(--c4-border) }
+.row:last-child { border-bottom:none }
+@media(max-width:440px){.wrap{padding:12px 8px}.actions{gap:5px}.grid{gap:8px}.card{padding:10px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header><h1><span class="figure-number">图7.3.3-1</span>FP16 分块安全检查器</h1>
+<p>给两个 FP16 向量做加法。先猜第几个任务会出错，再点“检查”。每一路 GM 都只能交付 N 项。</p></header>
+<form class="card" id="form" novalidate>
+<h2>先选边界，再设计切法</h2>
+<div class="actions" id="presets" aria-label="切换 N"></div>
+<div class="grid">
+<label>有效长度 N（项）<input id="n" value="65537" inputmode="numeric"></label>
+<label>任务数 K（1 至 8）<input id="k" value="8" inputmode="numeric"></label>
+<label>块容量 T（项）<input id="t" value="8192" inputmode="numeric"></label>
+<label>各路 GM 可用 P（项）<input id="p" value="65537" inputmode="numeric" disabled></label>
+</div>
+<label><input type="checkbox" id="lock" checked> 按正文令 P = N。取消后可试缩短分配或单独留出物理空间。</label>
+<div class="grid">
+<label>GM 基址余数（模 32 B）<input id="gm" value="0" inputmode="numeric"></label>
+<label>UB 起址余数（模 32 B）<input id="ub" value="0" inputmode="numeric"></label>
+<label>UB 预算（KiB）<input id="budget" value="128" inputmode="numeric"></label>
+<label>另占 UB（KiB）<input id="extra" value="0" inputmode="numeric"></label>
+</div>
+<label>分片和读写方式
+<select id="mode">
+<option value="safe">逐任务裁短，按长度选 DataCopy 或 DataCopyPad</option>
+<option value="legacy">旧方案，所有任务都访问 L 项（保留空任务错误）</option>
+<option value="floor">直接用连续 DataCopy，长度向下截断</option>
+<option value="round">向上取整后读写 GM，计算时加 mask</option>
+<option value="twice">绑定任务地址后又加一次起点</option>
+</select></label>
+<p class="muted">所有方案都在 N = 0 时短路。两输入一输出，队列各双缓冲，共用同一组对齐假设。旧方案仅隔离分片错误，长度不齐时按指定字节数搬。图中 T 可变，正式示例固定为 8192。</p>
+<div class="actions"><button class="primary" type="submit">检查</button><button type="reset">重置</button></div>
+</form>
+<section class="card" id="result" aria-live="polite" aria-label="判读"></section>
+<p class="muted">离线数学推演。按各路相同地址规则统计，重复写计超出首次的次数。条形展示元素量，无法反映流水耗时、实际核映射或设备可分配容量。</p>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const form=el('form'), result=el('result');
+const FP16=2n, BLOCK=32n, UNIT=BLOCK/FP16, QUEUES=3n, COPIES=2n, KIB=1024n;
+const TASK_LIMIT=8n, BYTE_LIMIT=(1n<<63n)-1n, ELEMENT_LIMIT=BYTE_LIMIT/FP16;
+const EXT_MAX_BYTES=2097151n, TILE_LIMIT=EXT_MAX_BYTES/FP16;
+const CASES=[0,1,10,15,16,17,4097,65535,65536,65537,4294967297];
+const min=(a,b)=>a<b?a:b, max=(a,b)=>a>b?a:b;
+const ceil=(a,b)=>a/b+BigInt(a%b!==0n), align=a=>ceil(a,UNIT)*UNIT;
+const pct=(a,b)=>b?100*Number(a)/Number(b):0;
+const span=(s,v)=>`[${s}, ${s+v})`;
+const badge=(ok,msg)=>`<p class="${ok?'good':'bad'}">${msg}</p>`;
+function read(id,label,low,high){
+  const raw=el(id).value.trim();
+  if(!/^\d+$/.test(raw)||raw.length>String(BYTE_LIMIT).length||BigInt(raw)<low||BigInt(raw)>high)
+    throw new RangeError(`${label} 请填 ${low} 到 ${high} 的十进制整数。`);
+  return BigInt(raw);
+}
+function invalidate(){
+  el('p').disabled=el('lock').checked;
+  if(el('p').disabled) el('p').value=el('n').value;
+  result.textContent='先预测末个非空任务的起点、有效长度和尾长，再检查你的方案。';
+}
+for(const n of CASES){
+  const button=document.createElement('button');
+  button.type='button';
+  button.textContent=String(n);
+  button.onclick=()=>{el('n').value=n; invalidate()};
+  el('presets').append(button);
+}
+form.oninput=invalidate;
+// 按钮在原生复位返回后立即同步。外部直接调用 form.reset() 时等到下一任务。
+let resetTimer;
+form.onreset=()=>{
+  clearTimeout(resetTimer);
+  resetTimer=setTimeout(invalidate);
+};
+form.querySelector('button[type="reset"]').onclick=event=>{
+  event.preventDefault();
+  form.reset();
+  clearTimeout(resetTimer);
+  invalidate();
+};
+form.onsubmit=e=>{
+  e.preventDefault();
+  try {check()} catch(error){
+    if(!(error instanceof RangeError)) throw error;
+    result.textContent=error.message;
+  }
+};
+function check(){
+  const n=read('n','N',0n,ELEMENT_LIMIT);
+  if(!n){
+    result.innerHTML=badge(true,'N = 0，Host 返回空结果。启动 0 个任务，无 GM 地址，无 UB 分配。');
+    return;
+  }
+  const p=el('lock').checked?n:read('p','P',0n,ELEMENT_LIMIT);
+  const k=read('k','K',1n,TASK_LIMIT);
+  const t=read('t','T',1n,TILE_LIMIT), gm=read('gm','GM 余数',0n,BLOCK-1n);
+  const ub=read('ub','UB 余数',0n,BLOCK-1n);
+  const budget=read('budget','UB 预算',0n,BYTE_LIMIT/KIB)*KIB;
+  const extra=read('extra','另占 UB',0n,BYTE_LIMIT/KIB)*KIB;
+  const mode=el('mode').value, l=ceil(n,k), used=QUEUES*COPIES*align(t)*FP16+extra;
+  const legacy=mode==='legacy', floor=mode==='floor', round=mode==='round';
+  const rows=[], intervals=[];
+  let clipped=0n, repeated=0n, out=0n, outside=0n, end=0n, covered=0n;
+  let active=0n, smallest=l, largest=0n, notAligned=0n, padCount=0n, firstBad='';
+  for(let i=0n;i<k;i++){
+    const s=i*l, v=s>=n?0n:min(l,n-s), full=v/t, tail=v%t;
+    if(!v&&!legacy){
+      rows.push(`<div class="row">任务 ${i} · s = ${s} ≥ N，退出，不构造地址。</div>`);
+      continue;
+    }
+    if(v){ active++; smallest=min(smallest,v); largest=max(largest,v) }
+    const start=mode==='twice'?s+s:s;
+    const len=legacy?l:v, q=len/t, rem=len%t, last=rem||t;
+    const lost=q*(t%UNIT)+rem%UNIT;
+    const pads=(t%UNIT?q:0n)+BigInt(rem%UNIT!==0n);
+    const lastStart=start+len-last;
+    const stop=lastStart+(round?align(last):floor?last-last%UNIT:last);
+    const moved=floor?len-lost:stop-start;
+    // 向下截断的各块仍互不相交。内部缺口单独计数，不遍历所有块。
+    const prefix=x=>{
+      const width=min(len,max(0n,x-start));
+      return width/t*(t-t%UNIT)+min(width%t,width/t===q?rem-rem%UNIT:t-t%UNIT);
+    };
+    const beyond=floor?moved-prefix(p):max(0n,stop-max(start,p));
+    const over=floor?0n:max(0n,stop-max(start,n));
+    const overlap=round?q*(align(t)-t)-(rem?0n:align(last)-last):0n;
+    if(floor){clipped+=lost; covered+=moved}
+    else intervals.push([start,stop]);
+    out+=beyond; outside+=over;
+    repeated+=overlap;
+    const gmMod=(gm+FP16*start)%BLOCK;
+    if(gmMod) notAligned++;
+    if(!floor&&!round) padCount+=pads;
+    const fault=[];
+    if(beyond) fault.push(`越过 P 共 ${beyond} 项（按地址并集）`);
+    if(over) fault.push(`超出 N 共 ${over} 项`);
+    if(start!==s) fault.push(`重复加起点，错位 ${s} 项`);
+    if(!v||len!==v) fault.push(`误用 L，多取 ${len-v} 项`);
+    if(floor&&lost) fault.push(`截断漏 ${lost} 项，首漏 ${start+(q&&t%UNIT?t-t%UNIT:len-rem%UNIT)}`);
+    if(round&&pads) fault.push('向上扩写，mask 只管计算');
+    if(fault.length&&!firstBad) firstBad=`任务 ${i} · ${fault.join('，')}`;
+    const gmRange=floor&&lost?`实际搬 ${moved} 项（截断逐块发生）`:`请求 ${span(start,stop-start)}`;
+    const lastRule=floor?`DataCopy(${last}) → ${(last-last%UNIT)*FP16} B`:
+      round?`读写 ${align(last)*FP16} B`:
+      last%UNIT?`DataCopyPad · GM ${last*FP16} B，UB 右补 ${align(last)-last} 项`:
+      `DataCopy · count = ${last} 项`;
+    rows.push(`<div class="row"><strong>任务 ${i}</strong> · ${v?span(s,v):'应为空'} · v = ${v} · 主块 ${full} · 尾长 ${tail}
+      <div class="track"><div class="fill" style="width:${pct(full*t,l)}%"></div><div class="tail" style="width:${pct(tail,l)}%"></div></div>
+      <div>${gmRange} · 首址余 ${gmMod} B</div>
+      <div class="muted">最后一次从 ${lastStart} 开始 · ${lastRule}</div>
+      ${fault.length?badge(false,fault.join('，')):''}</div>`);
+  }
+  for(const [a,b] of intervals){
+    repeated+=max(0n,min(end,b)-a);
+    covered+=max(0n,min(n,b)-max(a,end));
+    end=max(end,b);
+  }
+  const missing=n-covered, gmOK=gm%FP16===0n, ubOK=ub===0n;
+  const ok=p>=n&&!missing&&!repeated&&!out&&!outside&&used<=budget&&gmOK&&ubOK&&!firstBad;
+  result.innerHTML=`<h2>${ok?'通过所列检查':'需修正'} · L = ⌈${n} / ${k}⌉ = ${l}</h2>
+    ${firstBad?badge(false,firstBad):''}
+    ${badge(!missing&&!repeated,`覆盖 ${covered} / ${n} 项 · 遗漏 ${missing} · 重复写 ${repeated} 次`)}
+    ${badge(!out&&!outside&&p>=n,`越过物理 P 的项数 ${out} · 超出逻辑 N 的项数 ${outside}（逐任务统计）`+
+      (p<n?'。分配不足，须拒绝。':p>n?'。即使多分配，也没有授予额外写权限。':''))}
+    ${badge(gmOK&&ubOK&&!clipped,`GM 按 half 类型对齐${gmOK?'通过':'失败'}，${notAligned} 个任务的起址不是 32 B 整倍，单凭这一点不能判错。UB 32 B 起址${ubOK?'通过':'失败'}。Pad 块 ${padCount}，截断 ${clipped} 项。`)}
+    ${badge(used<=budget,`每核 UB · 3 × 2 × ${align(t)*FP16} + ${extra} = ${used} B / ${budget} B`)}
+    <div class="track"><div class="${used<=budget?'tail':'danger'}" style="width:${Math.min(100,pct(used,budget)||100)}%"></div></div>
+    <p class="note">按正确分片，${active} / ${k} 个非空任务，非空负载 ${smallest} 至 ${largest} 项。蓝色为完整块，青色为尾块，满格为 L。以下按请求验算，即便前提失败也不会真的访存。</p>
+    ${rows.join('')}`;
+}
+invalidate();
+</script>
+</body>
+</html>

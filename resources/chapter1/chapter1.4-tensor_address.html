@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图1.4-1 张量地址映射</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+:root[data-embedded] h1 { display: none !important; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p { margin-top: 7px; color: var(--c4-muted); }
+.card {
+  background: var(--c4-surface);
+  border: 1px solid var(--c4-border);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  margin-bottom: 12px;
+}
+.card:last-child { margin-bottom: 0; }
+.toolbar, .heading, .group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.heading { justify-content: space-between; margin-bottom: 10px; }
+.controls label { font-weight: 700; }
+button, input, select { font: inherit; }
+button, input[type="number"], select {
+  min-height: 36px;
+  border: 1px solid var(--c4-border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  color: var(--c4-text);
+  background: var(--c4-surface);
+}
+button { cursor: pointer; }
+button:not(:disabled):hover { border-color: var(--c4-focus); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: #1959a0; color: #fff; border-color: #1959a0; font-weight: 700; }
+button.primary:not(:disabled):hover { background: #11457e; }
+button[aria-pressed="true"], button[aria-current="true"] {
+  background: var(--c4-x-soft);
+  border-color: var(--c4-x);
+  color: var(--c4-x);
+}
+:focus-visible { outline: 2px solid var(--c4-focus); outline-offset: 2px; }
+input[type="number"] { width: 82px; }
+input[type="range"] { min-width: 72px; flex: 1 1 160px; accent-color: var(--c4-focus); }
+small, .note { color: var(--c4-muted); font-size: 13px; }
+
+:root[data-embedded] .wrap { padding: 8px; }
+body { overflow-wrap: anywhere; }
+label { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+p + p, h2 + p, .toolbar + p { margin-top: 8px; }
+button, select, input { max-width: 100%; min-width: 0; }
+.result { font-weight: 700; color: var(--c4-z); background: var(--c4-z-soft); padding: 10px; border-radius: 8px; }
+.warn { color: var(--c4-warn); background: var(--c4-warn-soft); padding: 10px; border-radius: 8px; }
+.cells { display: grid; gap: 4px; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); margin-block: 10px; }
+.cell { color: var(--c4-x); background: var(--c4-x-soft); border-radius: 5px; padding: 6px 0; text-align: center; font: 600 15px/1.5 var(--c4-mono); }
+.cell.linked { color: var(--c4-y); background: var(--c4-y-soft); border: 1px dashed var(--c4-y); }
+.cell.current { color: white; background: var(--c4-x); border: 1px solid var(--c4-x); }
+.cell.unused { color: var(--c4-muted); background: var(--c4-rail); text-decoration: line-through; }
+.cell.wrong { box-shadow: inset 0 0 0 2px var(--c4-bad); color: var(--c4-bad); }
+.pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+@media (max-width: 570px) {
+  .pair { grid-template-columns: 1fr; gap: 6px; }
+  .wrap { padding: 12px 8px; }
+  .card { padding: 10px; }
+  .cells { gap: 3px; }
+}
+
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header><h1><span class="figure-number">图1.4-1</span>张量地址映射</h1>
+    <p>先找逻辑下标，再看它落在哪一格。数字都是从存储起点算的元素编号。</p>
+  </header>
+  <section class="card">
+    <div class="heading">
+      <h2>选择视图和元素宽度</h2>
+      <button id="reset">重置</button>
+    </div>
+    <div class="toolbar">
+      <label>布局<select id="layout">
+        <option value="dense">连续</option>
+        <option value="transpose">转置</option>
+        <option value="slice">隔列切片</option>
+        <option value="expand">广播</option>
+        <option value="pad">行尾补齐</option>
+      </select></label>
+      <label>类型<select id="dtype"><option>FP16</option><option>FP32</option></select></label>
+      <button id="example" class="primary">查看易错位置</button>
+    </div>
+    <p id="description"></p>
+    <p id="meta" class="number"></p>
+  </section>
+  <section class="card">
+    <div class="heading">
+      <h2>逻辑视图 · 点格子选下标</h2>
+      <div class="toolbar">
+        <label>页 i<select id="i"></select></label>
+        <label>行 j<select id="j"></select></label>
+        <label>列 k<select id="k"></select></label>
+      </div>
+    </div>
+    <div class="pair" id="pages"></div>
+    <p class="note">深蓝是所选位置，虚线框是指向同一格的其他位置。</p>
+    <div aria-live="polite">
+      <p id="equation" class="number"></p>
+      <p class="result" id="address"></p>
+    </div>
+  </section>
+  <section class="card">
+    <h2>底层存储 · 按编号依次排放</h2>
+    <div class="cells" id="storage" aria-hidden="true"></div>
+    <p id="sizes"></p>
+    <p id="warning"></p>
+    <p class="note">划线表示当前视图不用的格子。红框标出误按连续布局读取的位置。超出分配时只提示，不访问。</p>
+  </section>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const axes = ['i', 'j', 'k'].map(byId);
+const bytesPerElement = { FP16: 2, FP32: 4 };
+const shape = [2, 3, 4];
+const [pages, rows, cols] = shape;
+const plane = rows * cols;
+const capacity = pages * plane;
+const unitStride = 1;
+const paddingPerRow = 2;
+const skip = 2;
+const firstTaken = 1;
+const rowPitch = cols + paddingPerRow;
+const repeatedStride = 0;
+const defaultLayout = 'dense';
+const maxStorageColumns = 6;
+const defaultType = 'FP16';
+const firstRowSecondColumn = [0, 0, 1];
+const nextRowStart = [0, 1, 0];
+const layouts = {
+  dense: { shape, stride: [plane, cols, unitStride], capacity, example: nextRowStart,
+    help: '同一页换行，格号增加整行的长度。试试定位第二行的开头。' },
+  transpose: { shape: [pages, cols, rows], stride: [plane, unitStride, cols], capacity, example: firstRowSecondColumn,
+    help: '交换行列两轴。试试第一行第二列，沿列走一步就跨过原来的一行。' },
+  slice: { shape: [pages, rows, Math.ceil((cols - firstTaken) / skip)], stride: [plane, cols, skip],
+    offset: firstTaken, capacity, example: firstRowSecondColumn,
+    help: '从列号 1 开始隔列取数。只取两列，行与行之间的距离没变。' },
+  expand: { shape, stride: [repeatedStride, repeatedStride, unitStride], capacity: cols, example: nextRowStart,
+    help: '每行复用同一组偏置。换页、换行都不移动读取位置。' },
+  pad: { shape, stride: [rows * rowPitch, rowPitch, unitStride], capacity: pages * rows * rowPitch, example: nextRowStart,
+    help: '每行分配六格，仅前四格有效。换行时要越过两格空位。' }
+};
+const layout = byId('layout');
+const dtype = byId('dtype');
+const range = length => Array.from({ length }, (_, index) => index);
+const offsetOf = (index, stride, base) => index.reduce((p, value, axis) => p + value * stride[axis], base);
+function selectIndex(index) {
+  axes.forEach((axis, pos) => { axis.value = index[pos]; });
+  draw();
+}
+function setup() {
+  const view = layouts[layout.value];
+  byId('example').textContent = layout.value === defaultLayout ? '定位第二行' : '查看易错位置';
+  axes.forEach((axis, pos) => {
+    axis.replaceChildren(...range(view.shape[pos]).map(value => new Option(value, value)));
+  });
+  byId('description').textContent = view.help;
+  byId('pages').replaceChildren();
+  const [depth, height, width] = view.shape;
+  for (const page of range(depth)) {
+    const panel = document.createElement('div');
+    panel.textContent = '页 ' + page;
+    const grid = document.createElement('div');
+    grid.className = 'cells';
+    grid.style.setProperty('--cols', width);
+    for (const row of range(height)) {
+      for (const col of range(width)) {
+        const index = [page, row, col];
+        const cell = document.createElement('button');
+        const location = offsetOf(index, view.stride, view.offset ?? 0);
+        cell.textContent = location;
+        cell.setAttribute('aria-label', '下标 ' + index + ' 读格号 ' + location);
+        cell.onclick = () => selectIndex(index);
+        grid.append(cell);
+      }
+    }
+    panel.append(grid);
+    byId('pages').append(panel);
+  }
+  selectIndex(view.shape.map(length => length - 1));
+}
+function draw() {
+  const view = layouts[layout.value];
+  const index = axes.map(axis => Number(axis.value));
+  const base = view.offset ?? 0;
+  const bytes = bytesPerElement[dtype.value];
+  const actual = offsetOf(index, view.stride, base);
+  const ordinal = index.reduce((p, v, axis) => p * view.shape[axis] + v, 0);
+  const naive = base + ordinal;
+  const cells = [...byId('pages').querySelectorAll('button')];
+  const used = new Set();
+  cells.forEach((cell, n) => {
+    const position = Number(cell.textContent);
+    used.add(position);
+    cell.className = 'cell' + (n === ordinal ? ' current' : position === actual ? ' linked' : '');
+    cell.setAttribute('aria-pressed', String(n === ordinal));
+  });
+  byId('meta').textContent = '形状 [' + view.shape + '] · 步长 [' + view.stride + '] · 起点偏移 ' + base;
+  byId('equation').textContent = '格号 = ' + base + index.map((v, axis) => ' + ' + v + '×' + view.stride[axis]).join('') + ' = ' + actual;
+  byId('address').textContent = '字节偏移 ' + actual + ' × ' + bytes + ' = ' + actual * bytes +
+    '，占用 [' + actual * bytes + ', ' + (actual + 1) * bytes + ')';
+  const storage = byId('storage');
+  storage.style.setProperty('--cols', Math.min(view.capacity, maxStorageColumns));
+  storage.replaceChildren(...range(view.capacity).map(position => {
+    const cell = document.createElement('span');
+    cell.textContent = position;
+    cell.className = 'cell' + (used.has(position) ? '' : ' unused') +
+      (position === actual ? ' current' : position === naive ? ' wrong' : '');
+    return cell;
+  }));
+  byId('sizes').textContent = cells.length + ' 个逻辑位置 → ' + used.size + ' 个不同格子。底层共分配 ' +
+    view.capacity + ' 格，占 ' + view.capacity * bytes + ' 字节。';
+  const warning = byId('warning');
+  warning.className = actual === naive ? 'result' : 'warn';
+  const verdict = naive >= view.capacity ? '已超出分配范围。' :
+    naive !== actual ? '读错了，应读格号 ' + actual + '。' :
+    layout.value === defaultLayout ? '与真实步长算出的格号一致。' : '此处碰巧相同。点“查看易错位置”再比一次。';
+  warning.textContent = '若从视图起点连续数 ' + ordinal + ' 步，会到格号 ' + naive + '。' + verdict;
+}
+function reset() {
+  layout.value = defaultLayout;
+  dtype.value = defaultType;
+  setup();
+}
+layout.onchange = setup;
+dtype.onchange = draw;
+axes.forEach(axis => { axis.onchange = draw; });
+byId('example').onclick = () => selectIndex(layouts[layout.value].example);
+byId('reset').onclick = reset;
+reset();
+</script>
+</body>
+</html>

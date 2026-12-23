@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图7.5.4-1 一行数据，四种分块设计</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-invalid: #63408e;
+  --c4-invalid-soft: #f3ebfb;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+:root[data-embedded] h1 { display: none !important; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p, .muted { color:var(--c4-muted); margin-top:6px }
+body { overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.card { margin-top:14px; padding:clamp(12px,2vw,20px); border:1px solid var(--c4-border); background:var(--c4-surface); border-radius:14px }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:12px; margin-block:12px }
+.grid>* { min-width:0 }
+label { display:block; font-size:14px; font-weight:600 }
+input, select, button { font:inherit; color:inherit; border-radius:8px; border:1px solid var(--c4-border); background:var(--c4-surface); padding:8px 10px; min-height:42px; max-width:100% }
+input:not([type=checkbox]), select { display:block; width:100%; margin-top:4px }
+input { font-family:var(--c4-mono) }
+input[type=checkbox] { min-height:0; accent-color:var(--c4-x) }
+button { cursor:pointer; color:var(--c4-x); font-weight:600; background:var(--c4-x-soft); border-color:transparent }
+button:hover { border-color:currentColor }
+button.primary { color:white; background:var(--c4-x) }
+:focus-visible { outline:3px solid var(--c4-focus); outline-offset:2px }
+.actions { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-top:12px }
+.note, .good, .bad, .hint { padding:10px 12px; border-radius:8px; margin-top:10px }
+.note { color:var(--c4-x); background:var(--c4-x-soft) }
+.good { color:var(--c4-z); background:var(--c4-z-soft) }
+.bad { color:var(--c4-bad); background:var(--c4-bad-soft) }
+.hint { color:var(--c4-warn); background:var(--c4-warn-soft) }
+.track { display:flex; background:var(--c4-rail); border:1px solid var(--c4-border); height:14px; border-radius:5px; overflow:hidden; margin:6px 0 }
+.fill { background:var(--c4-x) }
+.tail { background:var(--c4-y) }
+.danger { background:var(--c4-bad) }
+.mono { font-family:var(--c4-mono) }
+.row { padding:10px 0; border-bottom:1px solid var(--c4-border) }
+.row:last-child { border-bottom:none }
+@media(max-width:440px){.wrap{padding:12px 8px}.actions{gap:5px}.grid{gap:8px}.card{padding:10px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header><h1><span class="figure-number">图7.5.4-1</span>一行数据，四种分块设计</h1>
+<p>先选一个输出，猜它需要哪些输入。每走一步，核对刚读过的列、留下的状态和能写回的值。</p></header>
+<form id="form" class="card" novalidate>
+<h2>设计一个核的工作</h2>
+<div class="grid">
+<label>算子<select id="op">
+<option value="mae">RowMAE · 平均绝对误差</option>
+<option value="rms">RMSNorm · 行归一化</option>
+<option value="bias">BroadcastAdd · 广播</option>
+<option value="transpose">Transpose · 转置</option>
+</select></label>
+<label>输入形状<select id="example">
+<option value="pair">4.9.3 的两行三列</option>
+<option value="long">一行 37 列，末五项为 1</option>
+<option value="triangle">一行 [3, 4, 0]</option>
+<option value="zeros">全零行</option>
+</select></label>
+<label>输入行号 r<select id="row"></select></label>
+<label>关注输入列 c<select id="col"></select></label>
+<label>每块最多几列<input id="tile" type="number" value="2" min="1"></label>
+</div>
+<div id="source"></div>
+<div class="note" id="question"></div>
+<div class="grid">
+<label>什么时候能写目标结果？<select id="policy">
+<option value="">先选一种</option>
+<option value="local">目标项所在块算完即可</option>
+<option value="merge">需要所有列的统计量</option>
+</select></label>
+<label id="guessLabel"><span id="target"></span><input id="guess" placeholder="可填小数或分数" autocomplete="off"></label>
+</div>
+<div class="actions"><button type="submit" class="primary">核对预测</button><button type="button" id="advance">下一块</button><button type="button" id="finish">看全程</button><button type="reset">重置</button></div>
+</form>
+<section class="card" aria-live="polite" id="feedback" aria-label="推演结果"></section>
+<p class="muted">仅推演连续行优先张量的逻辑下标和实数公式。FP32 每 8 项为 32 B，补齐只在 UB 内发生。浏览器数值用于手算对照，不模拟设备舍入和性能。</p>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id), form=el('form'), panel=el('feedback');
+const UNIT=8, EPSILON=2/3, GAMMA=1, LONG_D=37, LAST_ONES=5, LONG_TILE=16, SHORT_TILE=2;
+const DEFAULT_COLUMN=1, DECIMALS=5, PREDICTION_TOLERANCE=0.001;
+const examples={
+  pair:{x:[[1,4,7],[0,-1,5]],y:[[0,6,7],[3,-1,2]]},
+  long:{x:[Array.from({length:LONG_D},(_,j)=>Number(j>=LONG_D-LAST_ONES))],y:[Array(LONG_D).fill(0)]},
+  triangle:{x:[[3,4,0]],y:[[0,0,0]]},
+  zeros:{x:[[0,0,0]],y:[[0,0,0]]}
+};
+const BIAS_STEP=10, bias=c=>BIAS_STEP*(c+1);
+const fmt=v=>Number(v.toFixed(DECIMALS)), sum=a=>a.reduce((total,x)=>total+x,0);
+const list=a=>'['+a.map(fmt).join(', ')+']';
+const indices=n=>Array.from({length:n},(_,i)=>`<option>${i}</option>`).join('');
+let step=0;
+function task(){
+  const data=examples[el('example').value], R=data.x.length, d=data.x[0].length;
+  const r=Number(el('row').value||NaN), c=Number(el('col').value||NaN);
+  if(!Number.isInteger(r)||r<0||r>=R||!Number.isInteger(c)||c<0||c>=d){
+    panel.textContent=`请重新选择行号（0 到 ${R-1}）和列号（0 到 ${d-1}）。`;
+    return null;
+  }
+  const op=el('op').value, t=el('tile').valueAsNumber, x=data.x[r], y=data.y[r];
+  const reduce=op==='mae'||op==='rms';
+  return {r,c,R,d,x,y,op,t,reduce};
+}
+function changeData(){
+  const x=examples[el('example').value].x, d=x[0].length;
+  el('row').innerHTML=indices(x.length);
+  el('col').innerHTML=indices(d);
+  el('col').selectedIndex=d===LONG_D?d-1:DEFAULT_COLUMN;
+  el('tile').max=d;
+  el('tile').value=d===LONG_D?LONG_TILE:SHORT_TILE;
+  prepare();
+}
+function prepare(){
+  step=0;
+  const current=task();
+  if(!current) return;
+  const {r,c,R,d,x,y,op}=current;
+  const info={
+    mae:[`Y 第 ${r} 行 = ${list(y)}`,`z[${r}] 的分母是什么？列 c 只标记一个输入位置。`],
+    rms:['令 γ 全为 1，ε = 2/3，便于手算。',`先平方，再取全行均值。z[${r}, ${c}] 能否用一块的均方根？`],
+    bias:['偏置向量 b = '+list(x.map((_,j)=>bias(j))),`z[${r}, ${c}] 需要 b 的哪一项？`],
+    transpose:[`目标是连续 [${d}, ${R}]，输入另存。`,`x[${r}, ${c}] 在输出中的一维元素偏移是多少？`]
+  }[op];
+  el('source').innerHTML=`<p>X 第 ${r} 行 = ${list(x)}</p><p class="muted">${info[0]}</p>`;
+  el('question').textContent=info[1];
+  el('target').textContent=op==='transpose'?'预测写入偏移（从 0 起）':'预测目标值（误差 ≤ 0.001）';
+  el('guess').value=''; el('policy').value='';
+  panel.textContent='可直接逐块推演，也可以先填预测。';
+}
+function parseGuess(){
+  const raw=el('guess').value.trim();
+  if(!raw) return null;
+  const parts=raw.split('/').map(s=>s.trim());
+  if(parts.length>2||parts.some(s=>!s||!Number.isFinite(Number(s)))) return NaN;
+  return Number(parts[0])/Number(parts[1]??1);
+}
+function render(move){
+  const current=task();
+  if(!current) return;
+  const {r,c,R,d,x,y,op,t,reduce}=current;
+  if(!Number.isInteger(t)||t<1||t>d){
+    panel.textContent=`本题块长请填 1 到 ${d} 的整数。`; return;
+  }
+  const count=Math.ceil(d/t), reread=op==='rms'&&count>1, steps=reread?count+count:count;
+  step=move==='finish'?steps:move==='next'?Math.min(step+1,steps):steps;
+  const answer=op==='mae'?sum(x.map((v,j)=>Math.abs(v-y[j])))/d:
+    op==='rms'?GAMMA*x[c]/Math.sqrt(sum(x.map(v=>v*v))/d+EPSILON):
+    op==='bias'?x[c]+bias(c):c*R+r;
+  const selected=el('policy').value, guess=parseGuess(), correct=reduce?'merge':'local';
+  let feedback='';
+  if(selected){
+    const why=reduce?'每个列块都可能改变分母或分子中的全行统计。':'目标值不依赖其他列，独立算出后就可安排写回。';
+    feedback=`<p class="${selected===correct?'good':'bad'}">${selected===correct?'判断正确':'再想想依赖关系'}。${why}</p>`;
+  }
+  const done=step===steps;
+  if(done&&guess!==null){
+    if(!Number.isFinite(guess)){
+      feedback+='<p class="bad">请填写有限数值或分母非零的分数。</p>';
+    }else if(op==='transpose'&&(!Number.isInteger(guess)||guess<0||guess>=R*d)){
+      feedback+=`<p class="bad">写入偏移应为 0 到 ${R*d-1} 的整数。</p>`;
+    }else{
+      const ok=Math.abs(guess-answer)<=(op==='transpose'?0:PREDICTION_TOLERANCE);
+      feedback+=`<p class="${ok?'good':'bad'}">${ok?'预测吻合':'检查数值或下标'} · 参考为 ${fmt(answer)}</p>`;
+    }
+  }
+  let total=0, means=0, padded=0, rows='';
+  const active=(step-1)%count;
+  const strip=Array.from({length:count},(_,i)=>{
+    const w=Math.min(t,d-i*t);
+    return `<div class="${i===active?'tail':i<active?'fill':''}" style="width:${100*w/d}%;border-right:1px solid white"></div>`;
+  }).join('');
+  for(let i=0;i<step;i++){
+    const a=(i%count)*t,b=Math.min(d,a+t),len=b-a, pad=Math.ceil(len/UNIT)*UNIT-len;
+    const values=x.slice(a,b), read=`X[${r*d+a}, ${r*d+b})`;
+    let detail;
+    if(op==='transpose'){
+      const out=values.map((_,j)=>(a+j)*R+r);
+      detail=`${list(values)} → 按顺序写到偏移 ${list(out)}，相邻写相隔 ${R} 项。`;
+    }else if(op==='bias'){
+      const vec=values.map((_,j)=>bias(a+j));
+      detail=`只取 b[${a}, ${b}) = ${list(vec)}，相加得到 ${list(values.map((v,j)=>v+vec[j]))}。`;
+    }else if(i<count){
+      const terms=values.map((v,j)=>op==='mae'?Math.abs(v-y[a+j]):v*v);
+      const part=sum(terms);
+      total+=part; means+=part/len; padded+=len+pad;
+      detail=`${op==='mae'?'同址读 Y，绝对差':'平方'} ${list(terms)} → 块和 ${part} → 累计 ${total}。有效列数按 ${len} 计，UB 右补 ${pad} 个零。`;
+      if(i+1<count) detail+=' 还不能写最终结果。';
+      else if(op==='rms') detail+=` 全行分母 √(${total}/${d} + 2/3) = ${fmt(Math.sqrt(total/d+EPSILON))}。`;
+    }else{
+      detail=`重读这块，除以共同分母，写出 ${list(values.map(v=>v/Math.sqrt(total/d+EPSILON)))}。`;
+    }
+    rows+=`<div class="row"><strong>${i+1} · ${read}</strong> ${a<=c&&c<b?'（含所选列）':''}<p>${detail}</p></div>`;
+  }
+  let conclusion='';
+  if(done){
+    const result={
+      mae:`合并后写一次 z[${r}] = ${total}/${d} = ${fmt(answer)}。`,
+      rms:`${reread?'分块重读':'整行留在 UB'}，目标项 = ${x[c]} / √(${total}/${d} + 2/3) = ${fmt(answer)}。`,
+      bias:`${x[c]} + b[${c}] = ${fmt(answer)}。换行时偏置仍从第 0 列开始。`,
+      transpose:`读偏移 ${r*d+c}，写偏移 ${c} × ${R} + ${r} = ${answer}，值仍为 ${x[c]}。`
+    }[op];
+    const wrong={
+      mae:`等权平均块均值得 ${fmt(means/count)}。误除 UB 总槽数得 ${total}/${padded} = ${fmt(total/padded)}。即使有一项碰巧正确，也请换 37 列、块长 16 复查。`,
+      rms:`若每块自己归一化，此项变为 ${fmt(x[c]/Math.sqrt(sum(x.slice(Math.floor(c/t)*t,Math.floor(c/t)*t+t).map(v=>v*v))/Math.min(t,d-Math.floor(c/t)*t)+EPSILON))}。试 [3, 4, 0] 的第 1 列和块长 2，再试全零行去掉 ε 会发生什么。`,
+      bias:`若用 rD+c 读 b，偏移为 ${r*d+c}，${r?'已超过向量末尾':'第 0 行碰巧正确，换两行示例的第 1 行再试'}。`,
+      transpose:`直接复制到原偏移 ${r*d+c} ${answer===r*d+c?'碰巧正确，试两行示例的第 0 行第 1 列':'会放错位置'}。`
+    }[op];
+    conclusion=`<p class="good">${result}</p><p class="hint">${wrong}</p>`;
+  }
+  panel.innerHTML=`<h2>步骤 ${step} / ${steps} · ${step>count?'重读':'首遍'}，当前列块 ${active+1} / ${count}</h2>
+    <div class="track">${strip}</div><p class="muted">蓝色是本遍已走过的列，青色是当前列块。下标从 0 起。</p>
+    <div id="verdict">${feedback}</div>${conclusion}${rows}`;
+}
+function clearVerdict(){
+  const verdict=el('verdict');
+  if(verdict) verdict.textContent='预测或策略已修改，请重新核对。';
+}
+el('example').onchange=changeData;
+for(const id of ['op','row','col','tile']) el(id).oninput=prepare;
+el('guess').oninput=clearVerdict;
+el('policy').onchange=clearVerdict;
+// 按钮在原生复位返回后立即重建选项。外部直接调用 form.reset() 时等到下一任务。
+let resetTimer;
+form.onreset=()=>{
+  clearTimeout(resetTimer);
+  resetTimer=setTimeout(changeData);
+};
+form.querySelector('button[type="reset"]').onclick=event=>{
+  event.preventDefault();
+  form.reset();
+  clearTimeout(resetTimer);
+  changeData();
+};
+form.onsubmit=e=>{e.preventDefault();render('check')};
+el('advance').onclick=()=>render('next');
+el('finish').onclick=()=>render('finish');
+changeData();
+</script>
+</body>
+</html>

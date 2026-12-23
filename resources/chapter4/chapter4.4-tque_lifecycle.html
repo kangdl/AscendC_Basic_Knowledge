@@ -46,6 +46,7 @@ body {
 header { margin: 0 0 16px; }
 h1, h2, p, figure { margin: 0; }
 h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+:root[data-embedded] h1 { display: none !important; }
 .figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
 h2 { font-size: 16px; line-height: 1.35; }
 header p { margin-top: 7px; color: var(--c4-muted); }

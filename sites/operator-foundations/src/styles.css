@@ -299,3 +299,27 @@ dialog::backdrop { background: #29282069; }
   .flow ol { display: grid; grid-template-columns: repeat(2, 1fr); }
   .flow li:nth-child(even)::after { display: none; }
 }
+
+/* 第四章小节由面包屑识别，导读由本章小节列表识别。 */
+.article:has(.breadcrumb a[href="#ascendc"], .topic-list a[href^="#ascendc/"]) {
+  & :is(h1, h2, th) { text-wrap: balance; }
+  & table { --cell-inset: 12px; --column-text-width: 3em; overflow-wrap: normal; }
+  & table code { white-space: nowrap; }
+  /* 表内公式按完整内容参与列宽计算，行间公式仍由 fitFormula 处理。 */
+  & table .katex { display: inline-block; width: max-content; }
+  & :is(th, td) { padding-inline: var(--cell-inset); }
+  & thead th { min-width: calc(var(--column-text-width) + 2 * var(--cell-inset)); }
+  /* 密集数值表保留三字宽，四列表首列和三列表的说明列多留空间。 */
+  & thead th:first-child:nth-last-child(4) { --column-text-width: 4em; }
+  & thead tr:has(> th:nth-child(3):last-child) { --column-text-width: 5em; }
+  & thead th:nth-child(3):last-child { --column-text-width: 7em; }
+
+  @media (max-width: 640px) {
+    & table { --cell-inset: 6px; }
+    & .flow ol { grid-template-columns: minmax(0, 1fr); }
+    & .flow li:not(:last-child)::after {
+      display: block; inset: 100% auto auto 50%;
+      transform-origin: left center; transform: translateY(50%) rotate(90deg);
+    }
+  }
+}

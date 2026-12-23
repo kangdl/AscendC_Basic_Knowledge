@@ -377,24 +377,34 @@ round(0.76 / 0.5) = 2，还原结果为 1.0（假定未超出整数表示范围�
 
 ### 摘要
 
-规划中的章节：AscendC 开发调测常用工具。
+以 AddCustom 为例，学习生成算子工程、验证计算结果和采集性能数据。
 
 ### 导读
 
-本章为占位章节，正文编写中。计划介绍 AscendC 算子开发常用的调测与性能分析工具（性能采集、精度比对、日志与 Dump 等）的定位与使用流程。
+先完成 9.1 的精度验证，再用 9.2 的调用程序采集性能数据。无卡时可通过仿真查看指令和核间负载，实际带宽与硬件计数器指标需要在 NPU 上采集。
 
 ### 速查表
 
 | 关注点 | 说明 |
 | --- | --- |
-| 性能调测 | 算子耗时与资源冲突占比等数据的采集工具，用法待正文展开。 |
-| 精度调测 | 精度比对与异常定位手段，用法待正文展开。 |
+| 工程生成与验证 | msOpGen 生成算子工程，build.sh 编译 .run 部署；msopst 做 CPU 仿真/上板 ST 测试，numpy 或 msaccucmp 验精度（9.1）。 |
+| 性能采集 | msOpProf 上板采硬件计数器指标、simulator 无卡采指令级数据；--config/官方样例/真实业务/自写 caller 四种入口（9.2）。 |
 
 ### 练习
 
-本章当前处于什么状态？
+仿真日志中的 Model RUN TIME 能否作为算子耗时？
 
-占位状态，正文编写中；完成后本导读将同步更新。
+不能。它记录仿真器完成建模所花的时间。分析算子时应查看各核的 duration_time、running_time 和 tick，实际性能还需上板测量。
+
+### 小节导读
+
+- 9.1 msOpGen：从 JSON 原型生成工程，编译并部署算子，再用 msopst 执行测试，核对 FP16 输出与参考值。
+- 9.2 msOpProf：准备 aclnn 调用程序，选择上板或仿真采集，检查采集结果并比较四种采集入口。
+
+### 延伸阅读
+
+- [msOpGen 用户指南](https://gitcode.com/Ascend/msopgen/blob/master/docs/zh/user_guide/msopgen_user_guide.md)
+- [msOpProf 用户指南](https://gitcode.com/Ascend/msopprof/blob/master/docs/zh/user_guide/msopprof_user_guide.md)
 
 ## 数学附录
 

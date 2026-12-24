@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图6.2.3-1 输入舍入与三项和的累加顺序</title>
+<style>
+:root {
+  color-scheme: light;
+  --c4-bg: #f4f5f7;
+  --c4-surface: #fff;
+  --c4-rail: #f6f8fb;
+  --c4-text: #172438;
+  --c4-muted: #4c5f76;
+  --c4-border: #dbe3ed;
+  --c4-x: #1959a0;
+  --c4-x-soft: #e8f3ff;
+  --c4-y: #076571;
+  --c4-y-soft: #e3f6f8;
+  --c4-z: #086047;
+  --c4-z-soft: #e3f6ed;
+  --c4-warn: #954316;
+  --c4-warn-soft: #fff2df;
+  --c4-bad: #982c3d;
+  --c4-bad-soft: #fdeef0;
+  --c4-focus: #2563eb;
+  --c4-mono: Consolas, "Microsoft YaHei", monospace;
+}
+:root[data-embedded] {
+  --c4-bg: var(--surface-muted, #f4f5f7);
+  --c4-surface: var(--surface, #fff);
+  --c4-rail: var(--surface-muted, #f6f8fb);
+  --c4-text: var(--text, #172438);
+  --c4-muted: var(--text-muted, #4c5f76);
+  --c4-border: var(--border, #dbe3ed);
+  --c4-mono: var(--font-mono, Consolas, monospace);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--c4-bg);
+  color: var(--c4-text);
+  font: 15px/1.55 var(--font-sans, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+}
+.wrap { width: min(100%, 1100px); margin-inline: auto; padding: 24px clamp(12px, 3vw, 28px); }
+header { margin: 0 0 16px; }
+h1, h2, p, figure { margin: 0; }
+h1 { text-wrap:balance; font-size: clamp(22px, 4vw, 30px); line-height: 1.28; }
+:root[data-embedded] h1 { display: none !important; }
+.figure-number { color: var(--c4-x); font: 700 .65em var(--c4-mono); margin-inline-end: .65em; white-space: nowrap; }
+h2 { font-size: 16px; line-height: 1.35; }
+header p { margin-top: 7px; color: var(--c4-muted); }
+.card {
+  background: var(--c4-surface);
+  border: 1px solid var(--c4-border);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  margin-bottom: 12px;
+}
+.card:last-child { margin-bottom: 0; }
+.toolbar, .heading, .group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.heading { justify-content: space-between; margin-bottom: 10px; }
+.controls label { font-weight: 700; }
+button, input, select { font: inherit; }
+button, input[type="number"], select {
+  min-height: 36px;
+  border: 1px solid var(--c4-border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  color: var(--c4-text);
+  background: var(--c4-surface);
+}
+button { cursor: pointer; }
+button:not(:disabled):hover { border-color: var(--c4-focus); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: #1959a0; color: #fff; border-color: #1959a0; font-weight: 700; }
+button.primary:not(:disabled):hover { background: #11457e; }
+button[aria-pressed="true"], button[aria-current="true"] {
+  background: var(--c4-x-soft);
+  border-color: var(--c4-x);
+  color: var(--c4-x);
+}
+body { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+:root[data-embedded] .wrap { padding: 10px; }
+.grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,178px),1fr));gap:12px }
+label { display:block }
+label select, label input { display:block;margin-top:5px }
+select,input,button { min-width:0;max-width:100%; }
+select,input { width:100% }
+select,button { min-height:42px; }
+input { margin:0;min-height:30px;accent-color:var(--c4-x) }
+.toolbar { margin-top:12px;justify-content:space-between }
+p { color:var(--c4-muted) }
+h2 { margin-bottom:10px }
+h3 { font-size:15px;margin:0 0 6px }
+.row { padding:12px;background:var(--c4-rail);border-radius:9px }
+.row + .row, .row + p, .grid + p { margin-top:10px }
+.box { border-radius:8px;padding:12px; }
+.box strong { display:block;font:700 1.27rem var(--c4-mono);margin-top:4px }
+.blue {color:var(--c4-x);background:var(--c4-x-soft)}
+.green {color:var(--c4-z);background:var(--c4-z-soft)}
+.gold {color:var(--c4-warn);background:var(--c4-warn-soft)}
+.red {color:var(--c4-bad);background:var(--c4-bad-soft)}
+.nums {font-family:var(--c4-mono);font-weight:700}
+.tip {font-size:14px}
+@media (max-width:500px){.grid{gap:8px}.toolbar{align-items:flex-start}.wrap{padding:12px}.row,.box{padding:10px} }
+:focus-visible {outline:3px solid var(--c4-focus);outline-offset:2px}
+
+
+.steps {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.steps .box {padding:10px;display:grid;gap:4px}
+.steps strong {margin:0;font-size:1.05rem}
+#chain {margin-top:12px}
+.track {display:flex;gap:5px;align-items:center;margin-top:10px}
+.track b {text-align:center;border-radius:6px;padding:8px 4px;flex:1;min-width:0}
+.track small {display:block;font:600 12px/1.5 var(--font-sans,system-ui,sans-serif)}
+.track .nums {font-size:16px}
+.row p {margin-top:6px}
+@media (max-width:560px){.steps{grid-template-columns:1fr}.steps .box{grid-template-columns:1fr auto}.track .nums{font-size:13px}.track{gap:2px}.track b{padding-inline:2px}}
+
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+  <h1><span class="figure-number">图6.2.3-1</span>输入舍入与三项和的累加顺序</h1>
+  <p>把三个数看成同一行的三份绝对差。相同输入换一种相加顺序，哪一次舍入改变了结果？</p>
+</header>
+
+<form class="card controls">
+  <div class="grid">
+    <label>原始三项<select id="sample"><option value="sum">2048 + 1 + 1</option><option value="input">输入已舍入 · 2049</option><option value="overflow">接近上限 · 65504</option><option value="bf">BF16 中点 · 256</option><option value="single">FP32 中点 · 2²⁴</option></select></label>
+    <label>输入存储<select id="input"><option>FP16</option><option>BF16</option><option>FP32</option></select></label>
+    <label>每步累加<select id="acc"><option value="same">沿用输入类型</option><option>FP32</option></select></label>
+    <label>相加顺序<select id="order"><option value="big">大项先加</option><option value="small">小项先加</option></select></label>
+    <label>最终存储<select id="output"><option value="acc">沿用累加类型</option><option>FP16</option><option>BF16</option><option>FP32</option></select></label>
+  </div>
+  <div class="toolbar"><p class="tip">逐步就近舍入，中点取偶，溢出转正无穷。</p><button type="button" id="resetButton">重置</button></div>
+</form>
+<section class="card">
+  <h2 id="inputTitle">原数进入输入格式</h2>
+  <div id="raw" class="steps"></div>
+  <div id="chain"></div>
+</section>
+<section class="card" aria-live="polite">
+  <h2>偏差第一次出现在哪里？</h2>
+  <div id="totals" class="grid"></div>
+  <p id="why"></p>
+  <p class="tip" style="margin-top:8px">给定样本只含正整数，浏览器可精确计算这些有限中间和。这里演示指定的两步加法，不预测实际内核的归约顺序或异常值处理。</p>
+</section>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const form = document.querySelector('form');
+form.addEventListener('submit', event => event.preventDefault());
+form.addEventListener('input', render);
+byId('resetButton').addEventListener('click', () => { form.reset(); render(); });
+
+const FORMATS = {
+  FP16: {fraction:10, maxExponent:15},
+  BF16: {fraction:7, maxExponent:127},
+  FP32: {fraction:23, maxExponent:127}
+};
+const midpointBase = name => 2 ** (FORMATS[name].fraction+1);
+const fp16Max = (2-2**(-FORMATS.FP16.fraction))*2**FORMATS.FP16.maxExponent;
+const UNIT = 1;
+const EXAMPLES = {
+  sum:[midpointBase('FP16'), UNIT, UNIT],
+  input:[midpointBase('FP16')+UNIT, UNIT, UNIT],
+  overflow:[fp16Max, 2**(FORMATS.FP16.maxExponent-FORMATS.FP16.fraction-1), UNIT],
+  bf:[midpointBase('BF16'), UNIT, UNIT],
+  single:[midpointBase('FP32'), UNIT, UNIT]
+};
+const show = v => Number.isFinite(v) ? String(v) : '+Inf';
+function rounded(value, name) {
+  if (!Number.isFinite(value)) return {value, note:'沿用此前产生的正无穷。'};
+  const {fraction,maxExponent} = FORMATS[name];
+  const exponent = Math.floor(Math.log2(value));
+  const spacing = 2**(exponent-fraction);
+  const grid = value/spacing;
+  const left = Math.floor(grid);
+  const rest = grid-left;
+  const half = 0.5;
+  const up = rest>half || (rest===half && left%2!==0);
+  const result = (left+Number(up))*spacing;
+  const overflow = result>=2**(maxExponent+1);
+  const reason = rest===0 ? '恰好落在格点上。' :
+    (rest===half ? '正好在中点，取末位为 0 的一侧。' : '取距离较近的一侧。');
+  const note = overflow ? '超出舍入后可表示的有限范围，得到正无穷。' :
+    `间距 ${spacing}。${reason}`;
+  return {value:overflow?Infinity:result, note, left:left*spacing, right:(left+1)*spacing};
+}
+function addition(a,b,format,label) {
+  const exact = a+b;
+  const step = rounded(exact,format);
+  const changed = step.value!==exact;
+  const explanation = changed && Number.isFinite(step.value) ? `相邻两点 ${step.left} 和 ${step.right}。` : '';
+  const html = `<div class="row"><h3>${label} · ${format}</h3>
+    <div class="track"><b class="nums blue"><small>相加</small>${show(a)} + ${show(b)}</b>→
+    <b class="nums blue"><small>舍入前</small>${show(exact)}</b>→
+    <b class="nums ${changed?'gold':'green'}"><small>舍入后</small>${show(step.value)}</b></div>
+    <p>${explanation}${step.note}</p></div>`;
+  return {html,value:step.value,changed};
+}
+function render() {
+  const input = byId('input').value;
+  const acc = byId('acc').value==='same' ? input : byId('acc').value;
+  const output = byId('output').value==='acc' ? acc : byId('output').value;
+  const raw = EXAMPLES[byId('sample').value];
+  const stored = raw.map(x => rounded(x,input).value);
+  const [large,b,c] = stored;
+  const small = byId('order').value==='small';
+  const one = addition(small?b:large,small?c:b,acc,'第 1 次加法');
+  const two = addition(one.value,small?large:c,acc,'第 2 次加法');
+  const final = rounded(two.value,output);
+  const outputChanged = two.value!==final.value;
+  const inputChanged = raw.some((x,i) => x!==stored[i]);
+  const sum = v => v.reduce((s,x) => s+x,0);
+  byId('inputTitle').textContent = '原数 → '+input+' 输入';
+  byId('raw').innerHTML = stored.map((v,i) => `<div class="box ${v===raw[i]?'blue':'gold'}"><span>原数 ${raw[i]}</span><strong>→ ${show(v)}</strong></div>`).join('');
+  byId('chain').innerHTML = one.html+two.html+`<div class="row"><b>写回 ${output}　${show(two.value)} → ${show(final.value)}</b><p>${final.note}</p></div>`;
+  byId('totals').innerHTML = `<div class="box blue">原数之和<strong>${sum(raw)}</strong></div>
+    <div class="box ${inputChanged?'gold':'blue'}">实际输入之和<strong>${show(sum(stored))}</strong></div>
+    <div class="box ${!Number.isFinite(final.value)?'red':final.value===sum(stored)?'green':'gold'}">最终存储<strong>${show(final.value)}</strong></div>`;
+  const first = inputChanged?'输入转换':one.changed?'第 1 次加法':two.changed?'第 2 次加法':outputChanged?'最终写回':'';
+  byId('why').textContent = (first?'首次变化发生在'+first+'。':'本次每一步都精确。') +
+    (inputChanged?'换更宽的累加器无法修复输入损失。':'')+
+    (one.changed||two.changed?'切换相加顺序或累加精度，比较送去写回的值。':'')+
+    (outputChanged?'最终转换又改变了结果。':'');
+}
+render();
+</script>
+</body>
+</html>

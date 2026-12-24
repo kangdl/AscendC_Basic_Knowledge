@@ -1,6 +1,6 @@
 const BM25_K1 = 1.2;
 const BM25_B = 0.75;
-const LATIN_WORD = /[a-z0-9_]/;
+const LATIN_WORD = /[a-z0-9_]/i;
 const SEARCH_STOP_PHRASES = [
   '为什么要', '为什么', '为何', '怎么样', '怎么', '如何', '是什么', '什么',
   '请问', '一下', '可以', '是否', '有没有', '有必要', '值得', '到底', '还能',
@@ -308,7 +308,7 @@ function findLexiconMatches(query, lexicon) {
       const end = start + match[0].length;
       if (used.some(([left, right]) => start < right && end > left)) continue;
       used.push([start, end]);
-      matched.push({ ...entry, start, end });
+      matched.push({ ...entry, start, end, queryText: match[0] });
     }
   }
   return { matched, used };
@@ -532,10 +532,12 @@ function analyzeQuery(index, rawQuery, options = {}) {
   for (const concept of concepts) {
     const alias = index.aliases.find((entry) => entry.id === concept);
     const occurrence = matched.find(entry => entry.id === concept);
+    const canonical = alias.terms[0];
     tokens.push({
       id: 'concept:' + concept,
       start: occurrence.start,
       memory: alias.memory === true,
+      caseSensitiveVariant: /^[A-Z0-9]{2,3}$/.test(canonical) ? canonical : undefined,
       // Preserve the identifier's snippet signal for non-capacity searches.
       exactCodeIdentifier: alias.memory === true && index.apiNames.has(occurrence.term),
       weight: 5,
@@ -737,7 +739,11 @@ function bestFieldMatch(record, token, index) {
   let best;
   for (const variant of token.variants) {
     for (const [field, weight, average] of fields) {
-      const frequency = countTerm(record.normalized[field], variant, token.prefix);
+      const exactCase = token.caseSensitiveVariant &&
+        normalizeText(token.caseSensitiveVariant) === normalizeText(variant);
+      const source = exactCase ? (field === 'body' ? record.text :
+        field === 'code' ? record.codeText : record[field]) : record.normalized[field];
+      const frequency = countTerm(source, exactCase ? token.caseSensitiveVariant : variant, token.prefix);
       if (!frequency) continue;
       const lengthNorm = fieldLengthNorm(record.lengths[field], average);
       const score = weight * termFrequencyScore(frequency, lengthNorm);
@@ -1016,20 +1022,35 @@ function intentCueScore(segment, analysis) {
 function trimSnippet(paragraph, signals) {
   if (paragraph.length <= 120) return paragraph;
   const pieces = normalizePieces(paragraph);
-  let firstMatch = pieces.text.length;
+  const matches = [];
   for (const signal of signals) {
-    const match = boundaryPattern(signal.variant, signal.prefix).exec(pieces.text);
-    if (match && match.index < firstMatch) firstMatch = match.index;
+    for (const match of pieces.text.matchAll(boundaryPattern(signal.variant, signal.prefix))) {
+      if (match[0]) matches.push({ start: match.index, end: match.index + match[0].length });
+    }
   }
-  const centered = Number.isFinite(firstMatch) ? Math.max(0, firstMatch - 38) : 0;
-  let start = pieces.starts[Math.min(centered, pieces.starts.length - 1)] ?? 0;
+  const firstMatch = Math.min(...matches.map(match => match.start), pieces.text.length);
+  const lastMatch = Math.max(...matches.map(match => match.end), firstMatch);
+  let windowStart = Math.max(0, firstMatch - 38);
+  let windowEnd = windowStart + 120;
+  // Keep nearby terms from the same paragraph together instead of centering
+  // only on the earliest hit and clipping the more specific one.
+  if (lastMatch - firstMatch <= 100) {
+    const context = Math.max(0, Math.floor((120 - (lastMatch - firstMatch)) / 2));
+    windowStart = Math.max(0, firstMatch - context);
+    windowEnd = Math.min(pieces.text.length, lastMatch + context);
+    if (windowEnd - windowStart < 120) {
+      windowStart = Math.max(0, Math.min(windowStart, windowEnd - 120));
+      windowEnd = Math.min(pieces.text.length, windowStart + 120);
+    }
+  }
+  let start = pieces.starts[Math.min(windowStart, pieces.starts.length - 1)] ?? 0;
   if (start > 0) {
     const before = paragraph.slice(Math.max(0, start - 32), start);
     const boundaries = [...before.matchAll(/[。！？；，：\s]/g)];
     const boundary = boundaries.at(-1);
     if (boundary) start = Math.max(0, start - 32) + boundary.index + boundary[0].length;
   }
-  const endIndex = Math.min(pieces.ends.length - 1, centered + 94);
+  const endIndex = Math.min(pieces.ends.length - 1, Math.max(0, windowEnd - 1));
   let end = pieces.ends[endIndex] ?? paragraph.length;
   if (end < paragraph.length) {
     const after = paragraph.slice(end, end + 24);
@@ -1120,6 +1141,9 @@ function buildResult(record, analysis, index, idfByToken, precomputedMatches) {
   const missingConcepts = analysis.concepts.filter((concept) => !matchedConcepts.has(concept));
   const matchedIds = new Set(scoredTokens.map((token) => token.id));
   const missingRequired = analysis.requiredTokens.filter((token) => !matchedIds.has(token.id));
+  const missingApi = analysis.apiTokens.filter((token) => !matchedIds.has(token.id));
+  const apiBonus = analysis.apiTokens.length && !missingApi.length ?
+    Math.min(2, analysis.apiTokens.length) * 18 : 0;
   const totalWeight = analysis.tokens.reduce((sum, token) => sum + token.weight, 0);
   const matchedWeight = scoredTokens.reduce((sum, token) => sum + token.weight, 0);
   const coverage = totalWeight ? matchedWeight / totalWeight : 0;
@@ -1144,6 +1168,10 @@ function buildResult(record, analysis, index, idfByToken, precomputedMatches) {
       }
     }
     for (const [segment, answer] of evidence) {
+      if (criteria.usable && !/可用|可使用|usable/i.test(answer.text)) {
+        evidence.delete(segment);
+        continue;
+      }
       if (criteria.requireEvidence && !criteria.amounts.every(t =>
         matchesToken(normalizeText(answer.amountText ?? answer.text), t))) {
         evidence.delete(segment);
@@ -1168,7 +1196,7 @@ function buildResult(record, analysis, index, idfByToken, precomputedMatches) {
     criteria.subjects.some(t => matchedIds.has(t.id)) ? 6 : 0;
   const score = scoredTokens.reduce((sum, token) => sum + token.score, 0) + subjectBonus +
     phraseBonus(record, analysis) + (recommendation ? 18 + recommendation.boost : 0) +
-    (exactNavigation ? 30 : 0) + polarity.penalty + answerScore;
+    (exactNavigation ? 30 : 0) + polarity.penalty + answerScore + apiBonus;
   const topMatched = [...scoredTokens].sort((a, b) => b.score - a.score).slice(0, 8);
   const highlightTerms = [...new Set([
     ...topMatched.flatMap((token) => token.variants),

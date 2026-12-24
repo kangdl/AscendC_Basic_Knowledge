@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -42,6 +42,13 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
   svg text { font-family:"Segoe UI","Microsoft YaHei",sans-serif; }
   .formula { font-size:14px; background:var(--bg); border-radius:8px; padding:8px 12px; margin:8px 0; overflow-x:auto; }
   label.ctl { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  :root[data-embedded] h1 { display:none !important }
+  :root[data-embedded] { --bg:var(--surface-muted,#f4f5f7) }
+  .controls,.stat,.bgroup,.bits,.sub { max-width:100%;overflow-wrap:anywhere }
+  .bgroup,label.ctl { flex-wrap:wrap }
+  .controls > *,input,button { max-width:100% }
+  .stat,.controls > * { min-width:0 }
+  @media(max-width:540px) { .wrap { padding:10px } .card { padding:10px } }
 </style>
 </head>
 <body>
@@ -68,7 +75,7 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
         <input type="range" id="rngRange" min="10" max="100" value="100" step="5">
       </label>
     </div>
-    <div class="note">range 收缩 = 故意把量化区间取小（模拟 percentile/MSE 校准）：格子变细，但超出区间的数被截断（clip）。注入离群值后对比 per-tensor 与 per-group，重现表6.4.1-1 的惨案与解法。</div>
+    <div class="note">range 收缩 = 故意把量化区间取小（模拟 percentile/MSE 校准）：格子变细，但超出区间的数被截断（clip）。注入离群值后对比 per-tensor 与 per-group，切到 INT8、对称、范围 100% 对照表6.4.1-1。按输入的十进制比例判中点，恰在中点时取偶。表中 s 取近似值，全零组取 s=1、z=0。</div>
   </div>
 
   <div class="card">
@@ -82,7 +89,7 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
     <h2>③ 逐值明细与总体误差</h2>
     <div style="overflow-x:auto"><table class="mat" id="detailTable"></table></div>
     <div class="state" id="errStats"></div>
-    <div class="formula">舍入误差上界 \( |x-\hat{x}| \le s/2 \)（未截断时）；截断误差无上界。每多 1 bit，格距减半，MSE 约降到 1/4。</div>
+    <div class="formula">舍入误差上界 \( |x-\hat{x}| \le s/2 \)（未截断时）；截断误差无上界。固定范围且舍入误差近似均匀时，格距减半会使 MSE 约降到四分之一。</div>
   </div>
 </div>
 
@@ -90,34 +97,81 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
 (function () {
   "use strict";
 /*MATH-CORE-START*/
-  function quantParams(xs, nbits, sym, rangeFrac) {
-    var qmax = sym ? (1 << (nbits - 1)) - 1 : (1 << nbits) - 1;
-    var qmin = sym ? -qmax : 0;
-    var lo = Math.min.apply(null, xs), hi = Math.max.apply(null, xs);
-    if (sym) {
-      var a = Math.max(Math.abs(lo), Math.abs(hi)) * rangeFrac;
-      lo = -a; hi = a;
-    } else {
-      var span = (hi - lo) * rangeFrac, mid = (hi + lo) / 2;
-      lo = mid - span / 2; hi = mid + span / 2;
-    }
-    if (hi === lo) { hi = lo + 1; }
-    var s = (hi - lo) / (qmax - qmin);
-    var z = sym ? 0 : Math.round(qmin - lo / s);
-    return { s: s, z: z, qmin: qmin, qmax: qmax, lo: lo, hi: hi };
+  const DECIMAL_BASE = 10n;
+  const ZERO_GROUP_SCALE = 1;
+  const PERCENT_BASE = 100;
+  const GROUP_SIZE = 4;
+
+  // 保留输入框中的十进制数字，包含科学记数法。分母始终是 10 的幂。
+  function decimalRatio(value) {
+    if (!Number(value)) return {n: 0n, d: 1n};
+    const [mantissa, exponent = '0'] = String(value).toLowerCase().split('e');
+    const [whole, fraction = ''] = mantissa.split('.');
+    const coefficient = BigInt(whole + fraction);
+    const shift = BigInt(exponent) - BigInt(fraction.length);
+    return shift < 0n ? {n: coefficient, d: DECIMAL_BASE ** -shift}
+                      : {n: coefficient * DECIMAL_BASE ** shift, d: 1n};
   }
+
+  // 比较到左右两格的整数距离。没有先算浮点 scale，也不把近似中点算成平局。
+  function roundRatioEven(n, d) {
+    const magnitude = n < 0n ? -n : n;
+    const lower = magnitude / d;
+    const left = magnitude % d;
+    const right = d - left;
+    const roundUp = left > right || (left === right && (lower & 1n) !== 0n);
+    const nearest = roundUp ? lower + 1n : lower;
+    return Number(n < 0n ? -nearest : nearest);
+  }
+
+  function quantParams(xs, nbits, sym, rangeFrac) {
+    const qmax = sym ? (1 << (nbits - 1)) - 1 : (1 << nbits) - 1;
+    const qmin = sym ? -qmax : 0;
+    const steps = BigInt(qmax - qmin);
+    const values = xs.map(decimalRatio);
+    const unit = values.reduce((max, v) => v.d > max ? v.d : max, 1n);
+    let low = 0n, high = 0n;
+    for (const value of values) {
+      const ticks = value.n * (unit / value.d);
+      if (ticks < low) low = ticks;
+      if (ticks > high) high = ticks;
+    }
+    if (sym) {
+      high = high > -low ? high : -low;
+      low = -high;
+    }
+    const span = high - low;
+    const range = decimalRatio(rangeFrac);
+    const scaleN = span === 0n ? BigInt(ZERO_GROUP_SCALE) : span * range.n;
+    const scaleD = span === 0n ? 1n : unit * steps * range.d;
+    // 两个端点同比例收缩，求零点时收缩因子正好约掉。
+    const z = sym || span === 0n ? 0 :
+      roundRatioEven(BigInt(qmin) * span - low * steps, span);
+
+    function nearestStep(x) {
+      const {n, d} = decimalRatio(x);
+      return roundRatioEven(n * scaleD, d * scaleN);
+    }
+    // s 仅供反量化、误差和绘图使用。先按码域划分，避免极大端点相减溢出。
+    const min = Math.min(0, ...xs);
+    const max = Math.max(0, ...xs);
+    const s = span === 0n ? ZERO_GROUP_SCALE : rangeFrac * (sym
+      ? Math.max(-min, max) / qmax : max / qmax - min / qmax);
+    return {s, z, qmin, qmax, lo: s * (qmin - z), hi: s * (qmax - z), nearestStep};
+  }
+
   function quantize(x, p) {
-    var q = Math.round(x / p.s) + p.z;
-    var clipped = q < p.qmin || q > p.qmax;
-    q = Math.max(p.qmin, Math.min(p.qmax, q));
-    return { q: q, xh: p.s * (q - p.z), clipped: clipped };
+    const shifted = p.nearestStep(x) + p.z;
+    const clipped = shifted < p.qmin || shifted > p.qmax;
+    const q = Math.max(p.qmin, Math.min(p.qmax, shifted));
+    return {q, xh: p.s * (q - p.z), clipped};
   }
   function runQuant(xs, nbits, sym, gran, rangeFrac) {
     var groups = [], params = [], results = [];
     if (gran === 'group') {
-      for (var g = 0; g < xs.length; g += 4) {
+      for (var g = 0; g < xs.length; g += GROUP_SIZE) {
         var idx = [];
-        for (var i = g; i < Math.min(g + 4, xs.length); i++) idx.push(i);
+        for (var i = g; i < Math.min(g + GROUP_SIZE, xs.length); i++) idx.push(i);
         groups.push(idx);
       }
     } else {
@@ -145,14 +199,14 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
   function f4(v) { return (Math.round(v * 10000) / 10000).toFixed(4); }
   function readData() {
     var out = [];
-    document.querySelectorAll('#dataTable input').forEach(function (inp) { out.push(parseFloat(inp.value) || 0); });
+    document.querySelectorAll('#dataTable input').forEach(function (inp) { out.push(inp.value || '0'); });
     return out;
   }
   function buildData() {
     var hh = '<tr><th></th>';
     xs.forEach(function (_, i) { hh += '<th>x' + (i + 1) + '</th>'; });
     hh += '</tr><tr><th>值</th>';
-    xs.forEach(function (v, i) { hh += '<td><input type="number" step="0.1" data-i="' + i + '" value="' + v + '"></td>'; });
+    xs.forEach(function (v, i) { hh += '<td><input type="number" step="any" data-i="' + i + '" value="' + v + '"></td>'; });
     hh += '</tr>';
     document.getElementById('dataTable').innerHTML = hh;
     document.querySelectorAll('#dataTable input').forEach(function (inp) {
@@ -164,8 +218,8 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
     var nbits = +document.getElementById('selBits').value;
     var sym = document.getElementById('selSym').value === 'sym';
     var gran = document.getElementById('selGran').value;
-    var frac = +document.getElementById('rngRange').value / 100;
-    document.getElementById('rangeVal').textContent = Math.round(frac * 100) + '%';
+    var frac = +document.getElementById('rngRange').value / PERCENT_BASE;
+    document.getElementById('rangeVal').textContent = Math.round(frac * PERCENT_BASE) + '%';
     var R = runQuant(xs, nbits, sym, gran, frac);
 
     var ph = '';
@@ -219,11 +273,11 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
   }
 
   function renderDetail(R, gran) {
-    var hh = '<tr><th>i</th>' + (gran === 'group' ? '<th>组</th>' : '') + '<th>原值 x</th><th>量化 q</th><th>还原 x̂</th><th>绝对误差</th><th>相对误差</th><th>截断</th></tr>';
+    var hh = '<tr><th>i</th>' + (gran === 'group' ? '<th>组</th>' : '') + '<th>原值 x</th><th>量化 q</th><th>还原 x̂</th><th>误差（还原−原值）</th><th>相对误差</th><th>截断</th></tr>';
     xs.forEach(function (x, i) {
       var r = R.results[i], e = r.xh - x;
-      var rel = Math.abs(x) > 1e-9 ? (e / Math.abs(x) * 100) : NaN;
-      var big = Math.abs(e) > R.params[r.group].s * 0.5001;
+      var rel = Number(x) !== 0 ? (e / x * PERCENT_BASE) : NaN;
+      var big = r.clipped;
       hh += '<tr><td>x' + (i + 1) + '</td>' + (gran === 'group' ? '<td class="g' + r.group + '">' + (r.group + 1) + '</td>' : '') +
         '<td>' + x + '</td><td>' + r.q + '</td><td>' + f4(r.xh) + '</td>' +
         '<td class="' + (big ? 'err' : '') + '">' + (e >= 0 ? '+' : '') + f4(e) + '</td>' +
@@ -241,8 +295,10 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
   });
   document.getElementById('btnReset').addEventListener('click', function () {
     xs = DEF.slice(); outlier = false;
+    ['selBits','selSym','selGran'].forEach(id => { document.getElementById(id).selectedIndex = 0; });
+    document.getElementById('selBits').value = document.querySelector('#selBits option[selected]').value;
     document.getElementById('btnOutlier').textContent = '注入离群值 60';
-    document.getElementById('rngRange').value = 100;
+    document.getElementById('rngRange').value = PERCENT_BASE;
     buildData(); render();
   });
   ['selBits', 'selSym', 'selGran'].forEach(function (id) {

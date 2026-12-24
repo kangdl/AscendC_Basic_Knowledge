@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图8.3-1 用反例审查 RowMAE 候选方案</title>
+<style>
+:root{
+  --bg:#f4f5f7; --paper:#fff; --text-main:#172438; --muted:#4c5f76; --line:#dbe3ed;
+  --blue:#1959a0; --sky:#e8f3ff; --teal:#076571; --aqua:#e3f6f8; --ok:#086047;
+  --green:#e3f6ed; --bad:#982c3d; --rose:#fdeef0; --warn:#954316; --sand:#fff2df;
+  --mono:Consolas,"Microsoft YaHei",monospace;
+}
+:root[data-embedded]{
+  --bg:var(--surface-muted,#f4f5f7); --paper:var(--surface,#fff);
+  --text-main:var(--text,#172438); --muted:var(--text-muted,#4c5f76);
+  --line:var(--border,#dbe3ed); --mono:var(--font-mono,Consolas,monospace);
+}
+:root[data-embedded] h1{display:none!important}
+*{box-sizing:border-box}
+body{margin:0;color:var(--text-main);background:var(--bg);font:15px/1.55 var(--font-sans,"Segoe UI","Microsoft YaHei",system-ui,sans-serif);overflow-wrap:anywhere}
+main{max-width:1040px;margin:auto;padding:clamp(10px,2.5vw,24px)}
+h1,h2,p{margin:0}
+h1{font-size:clamp(21px,3.3vw,29px);line-height:1.3;margin-bottom:8px}
+h1 span{font:700 .7em var(--mono);color:var(--blue);margin-right:12px}
+h2{font-size:17px;margin-bottom:8px}
+p+p{margin-top:5px}
+section,form{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:clamp(10px,2vw,20px);margin-top:12px}
+.flex,.inputs,.checks{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.inputs{gap:12px;align-items:end}
+.inputs>label{flex:1 1 115px;min-width:0;font-size:14px;font-weight:600}
+select,button,input{font:inherit;accent-color:var(--blue);max-width:100%}
+button,select{min-height:40px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);color:var(--text-main);background:var(--paper);cursor:pointer}
+select{display:block;width:100%;margin-top:4px}
+button:hover{border-color:var(--blue)}
+button[aria-pressed=true],button.primary{color:white;background:var(--blue);border-color:var(--blue)}
+:focus-visible{outline:3px solid #2563eb;outline-offset:3px}
+button:disabled{cursor:default;opacity:.65}
+.checks{margin:12px 0}
+.checks label{display:flex;align-items:center;gap:6px;border-radius:8px;background:var(--bg);padding:8px 12px;cursor:pointer;min-height:42px}
+input{width:17px;height:17px;margin:0}
+small,.hint{color:var(--muted);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px;margin:10px 0}
+.tile,.stat{border-radius:9px;padding:11px;background:var(--bg);min-width:0}
+.stat b{display:block;font:700 19px/1.35 var(--mono)}
+.blue,.pass,.bad,.warn,.teal{border-radius:8px}
+.blue{color:var(--blue);background:var(--sky)}
+.teal{color:var(--teal);background:var(--aqua)}
+.pass{color:var(--ok);background:var(--green)}
+.bad{color:var(--bad);background:var(--rose)}
+.warn{color:var(--warn);background:var(--sand)}
+.note{padding:12px;margin-top:10px}
+code,.mono{font-family:var(--mono)}
+.trace{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:6px;margin-top:10px}
+.trace>*{text-align:center;padding:8px 2px;min-width:0}
+.trace b{display:block;font-size:17px}
+.off{color:var(--muted);background:var(--bg);border-radius:8px}
+.strip{display:flex;min-height:30px;border-radius:7px;overflow:hidden;margin:6px 0}
+.strip i{display:grid;place-items:center;font:700 13px var(--mono);color:#fff;min-width:0}
+.strip i+i{border-left:1px solid var(--paper)}
+.strip .good{background:var(--teal)}
+.strip .rest{background:#dbe3ed;color:#172438}
+.strip .fault{background:var(--bad)}
+.strip .extra{background:var(--warn)}
+@media(max-width:540px){.trace{grid-template-columns:repeat(min(4,var(--cols)),minmax(0,1fr))}.checks label{flex:1 1 auto}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{grid-column:1/-1}.trace{font-size:13px}.stat b{font-size:16px}}
+</style>
+</head>
+<body>
+<main>
+<h1><span>图8.3-1</span>用反例审查 RowMAE 候选方案</h1>
+<p>两行连续存放，每行 D 项。试着只改一处规则，找出结果看似正确、访问却越界的情形。</p>
+<form>
+  <div class="inputs">
+    <label>列数 D<select id="d"></select></label>
+    <label>块容量 T<select id="t"></select></label>
+    <label>目标行<select id="row"><option value="0">第 0 行（首行）</option><option value="1">第 1 行（末行）</option></select></label>
+    <label>行内绝对差<select id="pattern"><option value="last">末 5 项为一</option><option value="ones">全部为一</option><option value="first">仅首项为一</option></select></label>
+  </div>
+  <div class="checks">
+    <label><input type="checkbox" id="mean" checked>甲 · 等权平均块均值</label>
+    <label><input type="checkbox" id="full" checked>乙 · 搬入时总读满 T</label>
+  </div>
+  <div class="flex"><button type="button" id="fix" class="primary">采用修正方案</button><button type="button" id="even">换成整除例</button><button type="reset">重置</button></div>
+</form>
+<section>
+  <h2>① 每块读到了哪里</h2>
+  <p id="bounds"></p>
+  <p class="hint">每条横带表示一个容量为 T 的块，两路输入分别使用同一范围。青色为本行有效项，灰色不读，橙色跨入下一行，红色超出分配。区间右端不包含在内。</p>
+  <div class="grid" id="tiles"></div>
+  <p class="note" id="access"></p>
+</section>
+<section aria-live="polite">
+  <h2>② 用有效项推算分母</h2>
+  <p id="formula" class="mono"></p>
+  <div class="grid" id="values"></div>
+  <p class="note" id="verdict"></p>
+  <p class="hint">只推算地址与数学结果，不执行非法读取。小数为便于阅读的近似值，判定使用分数，不模拟设备浮点舍入。</p>
+</section>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const form = document.querySelector("form");
+function stat(label,value,tone="blue"){
+  return '<div class="stat '+tone+'">'+label+'<b>'+value+'</b></div>';
+}
+function fillOptions(id,choices,initial){
+  for(const value of choices) byId(id).add(new Option(value,value,value===initial,value===initial));
+}
+const defaultCols=37;
+const defaultCapacity=16;
+const rowCount=2;
+const oneCountAtEnd=5;
+const divisibleCols=48;
+const decimalPlaces=6;
+fillOptions("d",[0,1,5,15,16,17,32,defaultCols,divisibleCols],defaultCols);
+fillOptions("t",[8,defaultCapacity,24],defaultCapacity);
+const mean=byId("mean"),full=byId("full");
+const renderNumber=(num,den)=>Number((num/den).toFixed(decimalPlaces));
+function difference(j,d,pattern){
+  if(pattern==="ones") return 1;
+  if(pattern==="first") return Number(j===0);
+  return Number(j>=d-oneCountAtEnd);
+}
+function note(name,tone,explanation){
+  byId(name).className="note "+tone;
+  byId(name).textContent=explanation;
+}
+function resetView(){render()}
+function changeView(){render()}
+byId("fix").onclick=()=>{
+  mean.checked=false;
+  full.checked=false;
+  render();
+};
+byId("even").onclick=()=>{
+  byId("d").value=divisibleCols;
+  render();
+};
+function render(){
+  const d=Number(byId("d").value);
+  const t=Number(byId("t").value);
+  const row=Number(byId("row").value);
+  const pattern=byId("pattern").value;
+  const begin=row*d,end=begin+d,allocated=rowCount*d;
+  const tiles=byId("tiles"),formula=byId("formula"),values=byId("values");
+  tiles.replaceChildren();
+  byId("bounds").textContent=`第 ${row} 行范围 [${begin}, ${end})，整段分配 [0, ${allocated})。`;
+  if(!d){
+    note("access","warn","D=0，Host 拒绝，不创建任务。");
+    formula.textContent="分母为零，不能定义均值。";
+    values.replaceChildren();
+    note("verdict","warn","没有候选输出。先修正输入。");
+    return;
+  }
+  const blocks=[];
+  let across=0,outside=0,total=0;
+  for(let offset=0;offset<d;offset+=t){
+    const start=begin+offset;
+    const size=Math.min(t,d-offset);
+    const count=full.checked?t:size;
+    const stop=start+count;
+    const spill=Math.max(0,stop-allocated);
+    const cross=count-size-spill;
+    across+=cross;
+    outside+=spill;
+    let sum=0;
+    for(let j=offset;j<offset+size;j++) sum+=difference(j,d,pattern);
+    total+=sum;
+    const tile=document.createElement("article");
+    tile.className="tile";
+    const parts=[[size,"good"],[cross,"extra"],[spill,"fault"],[t-count,"rest"]];
+    const strip=parts.filter(([n])=>n).map(([n,tone])=>`<i class="${tone}" style="flex:${n}">${n}</i>`).join("");
+    const readDetails=[`有效 ${size}`,`跨行 ${cross}`,`分配外 ${spill}`];
+    if(count<t) readDetails.push(`不读 ${t-count}`);
+    tile.innerHTML=`<b>块 ${blocks.length}　[${start}, ${stop})</b><div class="strip" aria-hidden="true">${strip}</div>
+      <div class="read-details">${readDetails.join(" · ")}</div>
+      <div>块和 ${sum} · 均值 ${sum}/${size}</div>`;
+    tiles.append(tile);
+    blocks.push({size,sum});
+  }
+  const unsafe=across+outside;
+  const last=blocks.at(-1);
+  const over=unsafe?`每个输入多读 ${unsafe} 项。${across?"进入下一行 "+across+" 项。":""}${outside?"超出分配 "+outside+" 项。":""}有效项掩码不能保护前面的搬入。`:"两路都只读本行有效地址。";
+  note("access",unsafe?"bad":"pass",over);
+  const weightedNumerator=blocks.reduce((num,block)=>num+block.sum*(block.size===t?last.size:t),0);
+  const weightedDenominator=t*last.size*blocks.length;
+  const num=mean.checked?weightedNumerator:total;
+  const den=mean.checked?weightedDenominator:d;
+  const unequal=num*d!==total*den;
+  const means=blocks.map(b=>b.sum+"/"+b.size).join(" + ");
+  const sums=blocks.map(b=>b.sum).join(" + ");
+  formula.textContent=mean.checked?`候选 = (${means}) ÷ ${blocks.length}`:`候选 = (${sums}) ÷ ${d}`;
+  values.innerHTML=stat("正确分数",total+"/"+d)+stat("参考值",renderNumber(total,d),"pass")+stat("候选推算",renderNumber(num,den),unequal?"bad":"blue");
+  let reason;
+  if(unequal) reason="数值不符。短块的均值与长块得到同样权重，应改为合并块和再除以 D。";
+  else if(mean.checked) reason="数值恰好一致。整除、单块或相同的块均值都可能掩盖等权平均的错误。";
+  else reason="数值一致。先合并有效项的块和，再除以真实列数。";
+  if(unsafe) reason+=" 仍须退回，读范围不合法。";
+  else if(full.checked) reason+=" 本次整除，换成 D=37 再检查读满整块的规则。";
+  else if(!mean.checked) reason+=" 本例数值与范围均符合要求。";
+  note("verdict",unsafe||unequal?"bad":mean.checked||full.checked?"warn":"pass",reason);
+}
+form.addEventListener("submit",event=>event.preventDefault());
+form.addEventListener("reset",event=>{
+  event.preventDefault();
+  for(const select of form.querySelectorAll("select")){
+    const initial=Array.from(select.options).find(option=>option.defaultSelected);
+    select.value=(initial||select.options[0]).value;
+  }
+  for(const box of form.querySelectorAll("input[type=checkbox]")) box.checked=box.defaultChecked;
+  resetView();
+});
+form.addEventListener("change",changeView);
+resetView();
+</script>
+</body>
+</html>

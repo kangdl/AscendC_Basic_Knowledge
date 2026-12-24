@@ -60,7 +60,7 @@
     { "id": "ssbuffer", "memory": true, "terms": ["SSBuffer", "SSBuf", "SS Buffer"] },
     { "id": "bias-table", "memory": true, "terms": ["BT", "BT Buffer", "BiasTable", "BiasTable Buffer", "Bias Table Buffer"] },
     { "id": "fixpipe-buffer", "memory": true, "terms": ["FP", "FP Buffer", "Fixpipe Buffer"] },
-    { "id": "hbm", "memory": true, "terms": ["HBM", "显存", "高带宽内存"] },
+    { "id": "hbm", "memory": true, "terms": ["HBM", "显存", "高带宽内存", "片上内存"] },
     { "id": "dcache", "memory": true, "terms": ["DCache", "Data Cache"] },
     { "id": "register-file", "memory": true, "terms": ["Register File", "寄存器文件"] },
     { "id": "l1", "memory": true, "terms": ["L1", "L1Cache", "L1Buffer", "L1 缓存", "L1缓存", "L1 Buffer", "L1 Cache"] },

@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -155,7 +155,7 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
     PA_BBND: {
       shape: '(blockNum, Z, N, D)', stride: '(ZND, ND, D, 1)',
       off: '\\text{off}(p,z,n,d) = ((p\\cdot Z + z)\\cdot N + n)\\cdot D + d',
-      note: '分页、页内 token 主序（老命名 BnBsH）：每来一个 token 顺序写下它全部头。直观通用，但受 N·D ≤ 65535 硬件约束；按头读整页需跳读。',
+      note: '分页、页内 token 主序（老命名 BnBsH）：每来一个 token 顺序写下它全部头。按头读整页需跳读。具体接口对头数与维度乘积可能另有限制。',
       gen: function () {
         var c = [];
         for (var p = 0; p < 3; p++) for (var z = 0; z < 2; z++) for (var n = 0; n < 2; n++)
@@ -166,7 +166,7 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
     PA_BNBD: {
       shape: '(blockNum, N, Z, D)', stride: '(NZD, ZD, D, 1)',
       off: '\\text{off}(p,n,z,d) = ((p\\cdot N + n)\\cdot Z + z)\\cdot D + d',
-      note: '分页、页内 head 主序（老命名 BnNBsD）：每页先放 h0 全部 token 再放 h1。decode 按头 GEMV 单次访存取整页同头数据，官方推荐默认。',
+      note: '分页、页内 head 主序（老命名 BnNBsD）：每页先放 h0 全部 token 再放 h1。decode 按头扫描时，同页同头数据相邻。具体支持情况请查所用接口。',
       gen: function () {
         var c = [];
         for (var p = 0; p < 3; p++) for (var n = 0; n < 2; n++) for (var z = 0; z < 2; z++)
@@ -177,7 +177,7 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
     PA_NZ: {
       shape: '(blockNum, N, D/D₀, Z, D₀)', stride: '—（分形）',
       off: '\\text{off}(p,n,z,d) = \\bigl(((p\\cdot N + n)\\cdot \\tfrac{D}{D_0} + \\lfloor d/D_0 \\rfloor)\\cdot Z + z\\bigr)\\cdot D_0 + (d \\bmod D_0)',
-      note: '分页、页内 NZ 分形：每个 (页,头) 的 (Z,D) 矩阵改存 (D/D₀, Z, D₀)，每段对齐 32B 搬运粒度（fp16 时 D₀=16、int8 时 D₀=32；图示取 D₀=2）。量化 KV 场景，INT8 唯一选项。',
+      note: '分页、页内 NZ 分形：每个 (页,头) 的 (Z,D) 矩阵改存 (D/D₀, Z, D₀)，每段对齐 32B 搬运粒度（fp16 时 D₀=16、int8 时 D₀=32；图示取 D₀=2）。图示只演示重排，量化 KV 的合法布局请按版本和接口核对。',
       gen: function () {
         var c = [];
         for (var p = 0; p < 3; p++) for (var n = 0; n < 2; n++) for (var ds = 0; ds < 2; ds++) for (var z = 0; z < 2; z++)

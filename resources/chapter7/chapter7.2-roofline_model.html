@@ -22,6 +22,11 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)'], ['$', '$']], displayMath:
   .ctl label { color:var(--muted); min-width:110px; }
   .ctl input[type=range] { width:180px; }
   .ctl .val { font-weight:700; font-variant-numeric:tabular-nums; min-width:90px; }
+  @media (max-width:480px) {
+    .ctl { display:grid; grid-template-columns:1fr auto; width:100%; }
+    .ctl input[type=range] { grid-row:2; grid-column:1 / -1; width:100%; margin-inline:0; }
+    .ctl .val { text-align:right; }
+  }
   button { background:var(--accent); color:#fff; border:none; border-radius:8px; padding:6px 14px; font-size:13px; cursor:pointer; }
   button.secondary { background:#fff; color:var(--accent); border:1px solid var(--accent); }
   button:hover { filter:brightness(1.1); }

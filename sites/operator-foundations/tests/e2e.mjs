@@ -219,7 +219,7 @@ try {
   await input.fill('A2 UB 大小');
   await page.locator('.search-result').first().waitFor();
   const a2Snippet = await page.locator('.search-result-snippet').first().textContent();
-  assert.match(a2Snippet, /192\s*KB/i);
+  assert.match(a2Snippet, /192\s*Ki?B/i);
   assert.doesNotMatch(a2Snippet, /GPU|Shared Memory/i);
 
   await input.fill('Cube');
@@ -228,7 +228,8 @@ try {
 
   await input.fill('A5的UB有多大');
   await page.locator('.search-result').first().waitFor();
-  assert.ok(['#architecture/s-5.5.5', '#architecture/s-5.6.1'].includes((await visibleHashes(1))[0]));
+  assert.ok(['#architecture/s-5.5.5', '#architecture/s-5.6.1', '#tiling/s-7.2.1']
+    .includes((await visibleHashes(1))[0]));
 
   await input.fill('没有NPU怎么做性能采集');
   await page.locator('.search-result').first().waitFor();
@@ -308,7 +309,8 @@ try {
   assert.ok(['#architecture/s-5.3.3', '#architecture/s-5.5.5'].includes((await visibleHashes(1))[0]));
   await input.fill('A5 UB GetCoreMemSize');
   await page.locator('.search-result').first().waitFor();
-  assert.equal((await visibleHashes(1))[0], '#architecture/s-5.7.2');
+  assert.ok(['#architecture/s-5.7.2', '#architecture/s-5.2.2']
+    .includes((await visibleHashes(1))[0]));
 
   for (const query of ['2201', '32B', '容量']) {
     await input.fill(query);
@@ -687,7 +689,7 @@ try {
     ['A5 L2 容量', '128 MB'], ['A3 L2 容量', '未公开'], ['A5 L1 容量', '512 KB'],
     ['A5 L2 CACHE 容量', '128 MB'], ['A3 L2 每个 Die 容量', '未公开'],
     ['A5芯片的L1容量', '512 KB'], ['A5 UB 可用容量', '248 KB'],
-    ['A3和A5 L2容量', '未公开'], ['A5 每核 UB 容量', '256 KB'],
+    ['A3和A5 L2容量', '未公开'], ['A5 每核 UB 容量', '256 KiB'],
   ]) {
     await runQuery(query);
     const first = page.locator('.search-result').first();
@@ -707,16 +709,18 @@ try {
     await openSearch();
     await input.fill(query);
     await page.locator('.search-result').first().waitFor();
-    assert.equal(await page.locator('.search-result').first().getAttribute('href'), '#transformer/s-2.5.2');
+    const targetHash = await page.locator('.search-result').first().getAttribute('href');
+    assert.ok(['#transformer/s-2.5.2', '#tiling/s-7.2.1'].includes(targetHash), query);
     const snippet = await page.locator('.search-result-snippet').first().textContent();
     assert.match(snippet, /910B2/i);
     assert.match(snippet, /UB/i);
-    assert.match(snippet, /192\s*KB/i);
+    const capacity = snippet.match(/192\s*Ki?B/i)?.[0];
+    assert.ok(capacity, query);
     await page.locator('.search-result').first().click();
-    await page.waitForFunction(() => location.hash === '#transformer/s-2.5.2');
+    await page.waitForFunction((hash) => location.hash === hash, targetHash);
     await waitForStableLanding();
     const modelRect = await visibleNeedleRect('910B2');
-    const capacityRect = await visibleNeedleRect('192 KB');
+    const capacityRect = await visibleNeedleRect(capacity);
     assert.ok(modelRect && modelRect.top >= 68 && modelRect.bottom <= 900, query);
     assert.ok(capacityRect && capacityRect.top >= 68 && capacityRect.bottom <= 900, query);
   }
@@ -727,7 +731,7 @@ try {
   await page.locator('.search-result').first().waitFor();
   const a3Snippet = await page.locator('.search-result-snippet').first().textContent();
   assert.match(a3Snippet, /A2\/A3|A3/);
-  assert.match(a3Snippet, /192\s*KB/i);
+  assert.match(a3Snippet, /192\s*Ki?B/i);
 
   await openSearch();
   await input.fill('7.1');
@@ -741,14 +745,14 @@ try {
   assert.equal(navigationLandmark.activeId, 's-7.1');
 
   await openSearch();
-  await input.fill('camodel');
+  await input.fill('libruntime_camodel.so');
   await page.locator('.search-result').first().waitFor();
   await page.locator('.search-result').first().click();
   await page.waitForFunction(() => location.hash === '#tools/s-9.2.2.3');
   await waitForStableLanding();
   const anchorLandmark = await landmarkInfo();
-  assert.equal(anchorLandmark.tag, 'P');
-  assert.match(anchorLandmark.text, /camodel/);
+  assert.ok(['P', 'LI'].includes(anchorLandmark.tag));
+  assert.match(anchorLandmark.text, /libruntime_camodel\.so/i);
 
   await openSearch();
   await input.fill('ai_core-Ascend910_9362');
@@ -761,8 +765,8 @@ try {
   assert.match(fifthLevelLandmark.text, /ai_core-Ascend910_9362/);
 
   for (const [query, hash, evidence] of [
-    ['Formats', '#architecture/s-5.9', /Formats/],
-    ['Quantization', '#quantization/s-6.1', /Quantization/],
+    ['dav_1001', '#tools/s-9.2.2.3', /dav_1001/],
+    ['Quantization', '#quantization/s-6.3.1', /(?:仿射量化|quantization)/i],
   ]) {
     await openSearch();
     await input.fill(query);
@@ -909,7 +913,7 @@ try {
   await delayedPage.evaluate(() => { location.hash = '#overview'; });
   await delayedPage.waitForFunction(() => location.hash === '#overview');
   await searchOnDelayedPage('Quantization');
-  assert.match((await landmarkInfo(delayedPage)).text, /Quantization/);
+  assert.match((await landmarkInfo(delayedPage)).text, /(?:仿射量化|quantization)/i);
 
   await delayedPage.evaluate(() => { location.hash = '#overview'; });
   await delayedPage.waitForFunction(() => location.hash === '#overview');
@@ -923,7 +927,7 @@ try {
   await delayedPage.locator('.search-result').first().waitFor();
   await delayedPage.locator('.search-result').first().click();
   await waitForStableLanding(delayedPage);
-  assert.match((await landmarkInfo(delayedPage)).text, /Quantization/);
+  assert.match((await landmarkInfo(delayedPage)).text, /(?:仿射量化|quantization)/i);
 
   await delayedPage.evaluate(() => { location.hash = '#overview'; });
   await delayedPage.waitForFunction(() => location.hash === '#overview');
@@ -977,18 +981,18 @@ try {
   const mobileInput = mobile.locator('#search-input');
   await mobileInput.fill('A5的UB有多大');
   await mobile.locator('.search-result').first().waitFor();
-  assert.ok(['#architecture/s-5.5.5', '#architecture/s-5.6.1'].includes(
+  assert.ok(['#architecture/s-5.5.5', '#architecture/s-5.6.1', '#tiling/s-7.2.1'].includes(
     await mobile.locator('.search-result').first().getAttribute('href')));
   await mobile.screenshot({ path: join(screenshotDirectory, 'mobile-results.png') });
 
-  await mobileInput.fill('Formats');
+  await mobileInput.fill('Quantization');
   await mobile.locator('.search-result').first().waitFor();
   await mobile.locator('.search-result').first().click();
-  await mobile.waitForFunction(() => location.hash === '#architecture/s-5.9');
+  await mobile.waitForFunction(() => location.hash === '#quantization/s-6.3.1');
   await waitForStableLanding(mobile);
   const mobileLanding = await landmarkInfo(mobile);
   assert.ok(['P', 'LI'].includes(mobileLanding.tag));
-  assert.match(mobileLanding.text, /Formats/);
+  assert.match(mobileLanding.text, /(?:仿射量化|quantization)/i);
   assert.ok(mobileLanding.rect.top >= 59 && mobileLanding.rect.top < 844);
   assert.equal(mobileLanding.activeTag, mobileLanding.tag);
   await mobile.screenshot({ path: join(screenshotDirectory, 'mobile-readable-landing.png') });

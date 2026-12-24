@@ -78,9 +78,9 @@
   },
   "inputToPaintMilliseconds": {
     "samples": 10,
-    "p50": 33.3999999910593,
-    "p95": 33.80000001192093,
-    "max": 33.80000001192093
+    "p50": 34,
+    "p95": 34.3999999910593,
+    "max": 34.3999999910593
   },
   "delayedFocusCancellation": {
     "attachmentDelayMilliseconds": 1200,

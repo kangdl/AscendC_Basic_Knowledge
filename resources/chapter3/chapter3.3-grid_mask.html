@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图3.3-1 从任务号追到读写地址</title>
+<style>
+:root{
+  --bg:#f4f5f7; --paper:#fff; --text-main:#172438; --muted:#4c5f76; --line:#dbe3ed;
+  --blue:#1959a0; --sky:#e8f3ff; --teal:#076571; --aqua:#e3f6f8; --ok:#086047;
+  --green:#e3f6ed; --bad:#982c3d; --rose:#fdeef0; --warn:#954316; --sand:#fff2df;
+  --mono:Consolas,"Microsoft YaHei",monospace;
+}
+:root[data-embedded]{
+  --bg:var(--surface-muted,#f4f5f7); --paper:var(--surface,#fff);
+  --text-main:var(--text,#172438); --muted:var(--text-muted,#4c5f76);
+  --line:var(--border,#dbe3ed); --mono:var(--font-mono,Consolas,monospace);
+}
+:root[data-embedded] h1{display:none!important}
+*{box-sizing:border-box}
+body{margin:0;color:var(--text-main);background:var(--bg);font:15px/1.55 var(--font-sans,"Segoe UI","Microsoft YaHei",system-ui,sans-serif);overflow-wrap:anywhere}
+main{max-width:1040px;margin:auto;padding:clamp(10px,2.5vw,24px)}
+h1,h2,p{margin:0}
+h1{font-size:clamp(21px,3.3vw,29px);line-height:1.3;margin-bottom:8px}
+h1 span{font:700 .7em var(--mono);color:var(--blue);margin-right:12px}
+h2{font-size:17px;margin-bottom:8px}
+p+p{margin-top:5px}
+section,form{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:clamp(10px,2vw,20px);margin-top:12px}
+.flex,.inputs,.checks{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.inputs{gap:12px;align-items:end}
+.inputs>label{flex:1 1 115px;min-width:0;font-size:14px;font-weight:600}
+select,button,input{font:inherit;accent-color:var(--blue);max-width:100%}
+button,select{min-height:40px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);color:var(--text-main);background:var(--paper);cursor:pointer}
+select{display:block;width:100%;margin-top:4px}
+button:hover{border-color:var(--blue)}
+button[aria-pressed=true],button.primary{color:white;background:var(--blue);border-color:var(--blue)}
+:focus-visible{outline:3px solid #2563eb;outline-offset:3px}
+button:disabled{cursor:default;opacity:.65}
+.checks{margin:12px 0}
+.checks label{display:flex;align-items:center;gap:6px;border-radius:8px;background:var(--bg);padding:8px 12px;cursor:pointer;min-height:42px}
+input{width:17px;height:17px;margin:0}
+small,.hint{color:var(--muted);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px;margin:10px 0}
+.tile,.stat{border-radius:9px;padding:11px;background:var(--bg);min-width:0}
+.stat b{display:block;font:700 19px/1.35 var(--mono)}
+.blue,.pass,.bad,.warn,.teal{border-radius:8px}
+.blue{color:var(--blue);background:var(--sky)}
+.teal{color:var(--teal);background:var(--aqua)}
+.pass{color:var(--ok);background:var(--green)}
+.bad{color:var(--bad);background:var(--rose)}
+.warn{color:var(--warn);background:var(--sand)}
+.note{padding:12px;margin-top:10px}
+code,.mono{font-family:var(--mono)}
+.trace{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:6px;margin-top:10px}
+.trace>*{text-align:center;padding:8px 2px;min-width:0}
+.trace b{display:block;font-size:17px}
+.off{color:var(--muted);background:var(--bg);border-radius:8px}
+.strip{display:flex;min-height:30px;border-radius:7px;overflow:hidden;margin:6px 0}
+.strip i{display:grid;place-items:center;font:700 13px var(--mono);color:#fff;min-width:0}
+.strip i+i{border-left:1px solid var(--paper)}
+.strip .good{background:var(--teal)}
+.strip .rest{background:#dbe3ed;color:#172438}
+.strip .fault{background:var(--bad)}
+.strip .extra{background:var(--warn)}
+@media(max-width:540px){.trace{grid-template-columns:repeat(min(4,var(--cols)),minmax(0,1fr))}.checks label{flex:1 1 auto}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{grid-column:1/-1}.trace{font-size:13px}.stat b{font-size:16px}}
+</style>
+</head>
+<body>
+<main>
+<h1><span>图3.3-1</span>从任务号追到读写地址</h1>
+<p>一个程序处理一块，输入和输出各分配 P=N 项。先选任务，再分别改变两次读取、计算与写回的范围。</p>
+<form>
+  <div class="inputs">
+    <label>逻辑长度 N<select id="n"></select></label>
+    <label>块容量 T<select id="t"></select></label>
+    <button type="button" id="counter" class="primary">只限制计算</button>
+    <button type="reset">重置</button>
+  </div>
+  <div class="checks">
+    <label><input id="read" type="checkbox" checked>读保护</label>
+    <label><input id="calc" type="checkbox" checked>只算有效项</label>
+    <label><input id="write" type="checkbox" checked>写保护</label>
+  </div>
+  <p class="hint">关掉某项保护即请求整块。读保护开启时，无效位置在本地补零。图只推算下标，不执行真实访存。</p>
+</form>
+<section>
+  <h2>① 网格中的任务</h2>
+  <p id="equation" class="mono"></p>
+  <div id="tasks" class="flex" role="group" aria-label="选择任务" style="margin:10px 0"></div>
+  <p id="range"></p>
+</section>
+<section aria-live="polite">
+  <h2>② 块内位置与全局偏移</h2>
+  <p class="hint">每列从上到下依次是地址、两个输入的读取、加法、输出写入。红色表示超出分配。</p>
+  <div class="trace" id="lanes"></div>
+  <div class="grid" id="counts"></div>
+  <p id="answer" class="note"></p>
+</section>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const form = document.querySelector("form");
+function stat(label,value,tone="blue"){
+  return '<div class="stat '+tone+'">'+label+'<b>'+value+'</b></div>';
+}
+function fillOptions(id,choices,initial){
+  for(const value of choices) byId(id).add(new Option(value,value,value===initial,value===initial));
+}
+const initialLength=10;
+const initialCapacity=4;
+const operandCount=2;
+const lengths=[0,1,3,4,5,8,9,initialLength,12,16,17,37];
+const capacities=[2,initialCapacity,8];
+fillOptions("n",lengths,initialLength);
+fillOptions("t",capacities,initialCapacity);
+let pid;
+function grid(){
+  const n=Number(byId("n").value);
+  const t=Number(byId("t").value);
+  return {n,t,k:Math.ceil(n/t)};
+}
+function resetView(){
+  const {k}=grid();
+  pid=k-1;
+  const tasks=byId("tasks");
+  tasks.replaceChildren();
+  for(let i=0;i<k;i++){
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent="任务 "+i;
+    button.onclick=()=>{pid=i;render()};
+    tasks.append(button);
+  }
+  render();
+}
+function changeView(event){
+  if(event.target.tagName==="SELECT") resetView();
+  else render();
+}
+byId("counter").onclick=()=>{
+  byId("n").value=initialLength;
+  byId("t").value=initialCapacity;
+  byId("read").checked=false;
+  byId("calc").checked=true;
+  byId("write").checked=false;
+  resetView();
+};
+function render(){
+  const {n,t,k}=grid();
+  const guardRead=byId("read").checked;
+  const guardWrite=byId("write").checked;
+  const guardCalc=byId("calc").checked;
+  byId("equation").textContent=`K = ceil(${n} / ${t}) = ${k}`;
+  Array.from(byId("tasks").children).forEach((btn,i)=>btn.setAttribute("aria-pressed",String(i===pid)));
+  const lanes=byId("lanes");
+  const answer=byId("answer");
+  const counts=byId("counts");
+  lanes.replaceChildren();
+  if(!k){
+    byId("range").textContent="空输入，没有任务，也不构造地址。";
+    counts.replaceChildren();
+    answer.className="note pass";
+    answer.textContent="直接返回空输出。改变保护开关不会产生访问。";
+    return;
+  }
+  const start=pid*t;
+  const valid=Math.min(t,n-start);
+  byId("range").textContent=`起点 ${pid} × ${t} = ${start}。有效长度 min(${t}, ${n} − ${start}) = ${valid}，本任务负责 [${start}, ${start+valid})。`;
+  lanes.style.setProperty("--cols",t);
+  let badReads=0;
+  let badWrites=0;
+  for(let lane=0;lane<t;lane++){
+    const index=start+lane;
+    const validLane=index<n;
+    const doRead=validLane||!guardRead;
+    const doWrite=validLane||!guardWrite;
+    const doCalc=validLane||!guardCalc;
+    if(!validLane&&doRead) badReads+=operandCount;
+    if(!validLane&&doWrite) badWrites++;
+    const column=document.createElement("div");
+    column.innerHTML=`<div class="${validLane?"blue":"warn"}">位置 ${lane}<b>${index}</b>${validLane?"有效":"超界"}</div>
+      <div class="note ${validLane?"teal":doRead?"bad":"off"}">${validLane?"读 x、y":doRead?"越界读":"不读补零"}</div>
+      <div class="note ${doCalc?"blue":"off"}">${doCalc?(validLane?"相加":doRead?"值未知":"零加零"):"跳过算"}</div>
+      <div class="note ${validLane?"pass":doWrite?"bad":"off"}">${validLane?"写结果":doWrite?"越界写":"不写"}</div>`;
+    lanes.append(column);
+  }
+  counts.innerHTML=stat("当前有效",valid+" / "+t)+stat("两路合计越界读",badReads+" 项",badReads?"bad":"pass")+stat("输出越界写",badWrites+" 项",badWrites?"bad":"pass");
+  const tail=n%t;
+  const risk=tail&&(!guardRead||!guardWrite);
+  answer.className="note "+(badReads||badWrites?"bad":risk?"warn":"pass");
+  const messages=[];
+  if(badReads) messages.push(`偏移 [${n}, ${start+t}) 在相加前已经越界，计算掩码无法撤销读取。`);
+  if(badWrites) messages.push("写回也须单独检查，跳过计算不能保护输出地址。");
+  if(!messages.length){
+    if(risk) messages.push(`当前任务安全，但任务 ${k-1} 有尾块风险。选末任务再看。`);
+    else if(!tail) messages.push("恰好整除，全部候选都有效。换成 N=10、T=4 检查尾块。");
+    else messages.push("读写都在分配内。即使让本地补零项参与加法，只要写保护生效，它们也不会写入输出。");
+  }
+  answer.textContent=messages.join("");
+}
+form.addEventListener("submit",event=>event.preventDefault());
+form.addEventListener("reset",event=>{
+  event.preventDefault();
+  for(const select of form.querySelectorAll("select")){
+    const initial=Array.from(select.options).find(option=>option.defaultSelected);
+    select.value=(initial||select.options[0]).value;
+  }
+  for(const box of form.querySelectorAll("input[type=checkbox]")) box.checked=box.defaultChecked;
+  resetView();
+});
+form.addEventListener("change",changeView);
+resetView();
+</script>
+</body>
+</html>

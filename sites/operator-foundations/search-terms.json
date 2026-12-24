@@ -1,0 +1,262 @@
+{
+  "version": 1,
+  "aliases": [
+    {
+      "id": "ub", "memory": true,
+      "terms": ["UB", "Unified Buffer", "UnifiedBuffer", "统一缓冲区", "统一缓冲", "片上统一缓冲区", "片上统一缓冲"]
+    },
+    {
+      "id": "double-buffer",
+      "terms": ["Double Buffer", "DoubleBuffer", "Double Buffering", "双缓冲", "双缓存"]
+    },
+    {
+      "id": "vector-core",
+      "terms": ["Vector Core", "Vector 核", "Vector核", "向量核", "矢量核"]
+    },
+    {
+      "id": "quant-zero",
+      "terms": ["量化零点", "零点", "zero_point", "zero point"]
+    },
+    {
+      "id": "tail-block",
+      "terms": ["尾块", "末块", "最后一块", "tail block", "尾部数据块", "非整块"]
+    },
+    {
+      "id": "mask",
+      "terms": ["Mask", "掩码"]
+    },
+    {
+      "id": "tiling",
+      "terms": ["Tiling"]
+    },
+    {
+      "id": "tque",
+      "terms": ["TQue"]
+    },
+    {
+      "id": "softmax",
+      "terms": ["Softmax"]
+    },
+    {
+      "id": "softmax-stability",
+      "terms": ["数值稳定", "数值稳定性", "减最大值", "减去最大值", "减掉最大值"]
+    },
+    {
+      "id": "attention",
+      "terms": ["Attention", "注意力机制", "注意力"]
+    },
+    {
+      "id": "performance-collection",
+      "terms": ["采集", "性能采集", "采集性能", "性能分析", "profiling"]
+    },
+    {
+      "id": "npu",
+      "terms": ["NPU", "昇腾卡", "AI 卡"]
+    },
+    {
+      "id": "global-memory", "memory": true,
+      "terms": ["Global Memory", "全局内存", "GM"]
+    },
+    { "id": "ssbuffer", "memory": true, "terms": ["SSBuffer", "SSBuf", "SS Buffer"] },
+    { "id": "bias-table", "memory": true, "terms": ["BT", "BT Buffer", "BiasTable", "BiasTable Buffer", "Bias Table Buffer"] },
+    { "id": "fixpipe-buffer", "memory": true, "terms": ["FP", "FP Buffer", "Fixpipe Buffer"] },
+    { "id": "hbm", "memory": true, "terms": ["HBM", "显存", "高带宽内存"] },
+    { "id": "dcache", "memory": true, "terms": ["DCache", "Data Cache"] },
+    { "id": "register-file", "memory": true, "terms": ["Register File", "寄存器文件"] },
+    { "id": "l1", "memory": true, "terms": ["L1", "L1Cache", "L1Buffer", "L1 缓存", "L1缓存", "L1 Buffer", "L1 Cache"] },
+    { "id": "l2", "memory": true, "terms": ["L2", "L2Cache", "L2 缓存", "L2缓存", "L2 Cache"] },
+    { "id": "l0a", "memory": true, "terms": ["L0A"] },
+    { "id": "l0b", "memory": true, "terms": ["L0B"] },
+    {
+      "id": "l0c", "memory": true,
+      "terms": ["L0C"]
+    },
+    {
+      "id": "operator-project",
+      "terms": ["算子工程", "Operator Project"]
+    },
+    {
+      "id": "msopgen",
+      "terms": ["msOpGen"]
+    },
+    {
+      "id": "msopprof",
+      "terms": ["msOpProf"]
+    },
+    {
+      "id": "kernel-function",
+      "terms": ["Kernel 函数", "Kernel函数", "核函数"]
+    },
+    {
+      "id": "scalar-unit",
+      "terms": ["Scalar 单元", "Scalar单元", "标量单元"]
+    },
+    {
+      "id": "cube-unit",
+      "terms": ["Cube 单元", "Cube单元", "矩阵单元"]
+    }
+  ],
+  "intents": [
+    {
+      "id": "size",
+      "terms": ["大小", "多大", "多少", "容量", "尺寸", "空间", "how big"]
+    },
+    {
+      "id": "lookup",
+      "terms": ["怎么查", "如何查", "查询", "查看", "获取"]
+    },
+    {
+      "id": "definition",
+      "terms": ["是什么", "什么是", "定义", "含义", "指什么", "负责什么", "做什么", "作用是什么", "起什么作用"]
+    },
+    {
+      "id": "reason",
+      "terms": ["为什么", "为何", "有必要吗", "值得吗", "原因"]
+    },
+    {
+      "id": "handling",
+      "terms": ["怎么处理", "如何处理", "处理", "怎么办", "应对"]
+    },
+    {
+      "id": "creation",
+      "terms": ["怎么创建", "如何创建", "创建", "新建", "生成"]
+    },
+    {
+      "id": "offline",
+      "terms": ["没有 NPU", "没有NPU", "没 NPU", "没NPU", "非 NPU", "非NPU", "无 NPU", "无NPU", "没有昇腾卡", "非昇腾卡", "非 昇腾卡", "没有卡", "没卡", "无卡", "没有设备", "没设备", "无设备", "不上板", "不用上板", "不需要上板", "不需要真实 NPU", "不需要真实NPU", "不想上板"]
+    },
+    {
+      "id": "online",
+      "terms": ["有 NPU", "有NPU", "上板", "真实 NPU", "真实NPU"]
+    }
+  ],
+  "rules": [
+    {
+      "id": "ub-capacity",
+      "all": ["concept:ub", "intent:size"],
+      "expand": ["容量", "规格", "总容量"]
+    },
+    {
+      "id": "ub-lookup",
+      "all": ["concept:ub", "intent:lookup"],
+      "expand": ["GetCoreMemSize", "查询接口"]
+    },
+    {
+      "id": "double-buffer-reason",
+      "all": ["concept:double-buffer", "intent:reason"],
+      "expand": ["值得", "必要", "开销"]
+    },
+    {
+      "id": "tail-handling",
+      "all": ["concept:tail-block", "intent:handling"],
+      "expand": ["DataCopyPad", "对齐", "tailLength"]
+    },
+    {
+      "id": "offline-performance",
+      "all": ["intent:offline", "concept:performance-collection"],
+      "expand": ["仿真", "simulator", "PEM", "无 NPU"]
+    },
+    {
+      "id": "operator-creation",
+      "all": ["concept:operator-project", "intent:creation"],
+      "expand": ["msOpGen", "原型", "工程生成"]
+    },
+    {
+      "id": "softmax-stability",
+      "all": ["concept:softmax", "concept:softmax-stability"],
+      "expand": ["最大值", "数值稳定"]
+    }
+  ],
+  "recommendations": [
+    {
+      "id": "ub-exact",
+      "exact": ["concept:ub"],
+      "targets": ["#ascendc/s-4.2.1"],
+      "boost": 0.9
+    },
+    {
+      "id": "ub-definition",
+      "all": ["concept:ub", "intent:definition"],
+      "targets": ["#ascendc/s-4.2.1"],
+      "boost": 0.9
+    },
+    {
+      "id": "ub-size-a5",
+      "all": ["concept:ub", "intent:size", "model:a5"],
+      "targets": ["#architecture/s-5.5.5", "#architecture/s-5.6.1"],
+      "boost": 0.9
+    },
+    {
+      "id": "ub-size-a2",
+      "all": ["concept:ub", "intent:size", "model:a2"],
+      "targets": ["#architecture/s-5.3.3", "#architecture/s-5.6.1"],
+      "boost": 0.9
+    },
+    {
+      "id": "ub-size-lookup",
+      "all": ["concept:ub", "intent:size", "intent:lookup"],
+      "targets": ["#architecture/s-5.7.2"],
+      "boost": 0.9
+    },
+    {
+      "id": "ub-a5",
+      "all": ["concept:ub", "model:a5"],
+      "targets": ["#architecture/s-5.5.5", "#architecture/s-5.6.1"],
+      "boost": 0.75
+    },
+    {
+      "id": "ub-a2",
+      "all": ["concept:ub", "model:a2"],
+      "targets": ["#architecture/s-5.3.3", "#architecture/s-5.6.1"],
+      "boost": 0.75
+    },
+    {
+      "id": "double-buffer-tque",
+      "all": ["concept:double-buffer", "concept:tque"],
+      "targets": ["#ascendc/s-4.4.2"],
+      "boost": 0.9
+    },
+    {
+      "id": "double-buffer-worth",
+      "all": ["concept:double-buffer", "intent:reason"],
+      "targets": ["#ascendc/s-4.8"],
+      "boost": 0.9
+    },
+    {
+      "id": "tail-handling",
+      "all": ["concept:tail-block", "intent:handling"],
+      "targets": ["#tiling/s-7.3.3"],
+      "boost": 0.9
+    },
+    {
+      "id": "offline-performance",
+      "all": ["intent:offline", "concept:performance-collection"],
+      "targets": ["#tools/s-9.2.2.3"],
+      "boost": 0.9
+    },
+    {
+      "id": "offline-simulation",
+      "all": ["intent:offline"],
+      "targets": ["#tools/s-9.2.2.3"],
+      "boost": 0.75
+    },
+    {
+      "id": "online-performance",
+      "all": ["intent:online", "concept:performance-collection"],
+      "targets": ["#tools/s-9.2.2.2"],
+      "boost": 0.9
+    },
+    {
+      "id": "operator-creation",
+      "all": ["concept:operator-project", "intent:creation"],
+      "targets": ["#tools/s-9.1.3", "#tools/s-9.1.3.2"],
+      "boost": 0.9
+    },
+    {
+      "id": "softmax-stability",
+      "all": ["concept:softmax", "concept:softmax-stability"],
+      "targets": ["#transformer/s-2.2.4"],
+      "boost": 0.9
+    }
+  ]
+}

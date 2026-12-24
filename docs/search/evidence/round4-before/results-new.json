@@ -1,0 +1,1245 @@
+{
+  "algorithm": "search.js BM25 and intent rules",
+  "capturedAtCommit": "cdc5a87a376659ec7a5a9b53ebac47e1a627ecd4",
+  "corpus": {
+    "chapters": 10,
+    "sections": 363,
+    "records": 373,
+    "searchTextCharacters": 345758
+  },
+  "baselineMetrics": {
+    "queries": 32,
+    "top3Passed": 12,
+    "kPassed": 11,
+    "k1Passed": 3,
+    "k1Total": 6,
+    "mrrAt3": 0.33854166666666663,
+    "groups": {
+      "导航": {
+        "queries": 8,
+        "top3Passed": 5,
+        "kPassed": 4,
+        "mrrAt3": 0.47916666666666663
+      },
+      "术语": {
+        "queries": 8,
+        "top3Passed": 2,
+        "kPassed": 2,
+        "mrrAt3": 0.25
+      },
+      "问法": {
+        "queries": 8,
+        "top3Passed": 0,
+        "kPassed": 0,
+        "mrrAt3": 0
+      },
+      "代码与容错": {
+        "queries": 8,
+        "top3Passed": 5,
+        "kPassed": 5,
+        "mrrAt3": 0.625
+      }
+    }
+  },
+  "metrics": {
+    "queries": 32,
+    "top3Passed": 32,
+    "kPassed": 32,
+    "k1Passed": 6,
+    "k1Total": 6,
+    "mrrAt3": 0.96875,
+    "groups": {
+      "导航": {
+        "queries": 8,
+        "top3Passed": 8,
+        "kPassed": 8,
+        "mrrAt3": 1
+      },
+      "术语": {
+        "queries": 8,
+        "top3Passed": 8,
+        "kPassed": 8,
+        "mrrAt3": 1
+      },
+      "问法": {
+        "queries": 8,
+        "top3Passed": 8,
+        "kPassed": 8,
+        "mrrAt3": 1
+      },
+      "代码与容错": {
+        "queries": 8,
+        "top3Passed": 8,
+        "kPassed": 8,
+        "mrrAt3": 0.875
+      }
+    }
+  },
+  "pureQueryMilliseconds": {
+    "samples": 2560,
+    "p50": 9.207699999999022,
+    "p95": 24.826199999999517,
+    "max": 32.290100000000166
+  },
+  "results": [
+    {
+      "group": "导航",
+      "query": "2.5",
+      "expected": [
+        "#transformer/s-2.5"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.5",
+          "title": "2.5 前向实现演进：FlashAttention",
+          "group": "navigation",
+          "score": 30,
+          "snippet": "FlashAttention 通过分块和在线 Softmax 减少显存读写。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "导航",
+      "query": "２．５．４",
+      "expected": [
+        "#transformer/s-2.5.4"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.5.4",
+          "title": "2.5.4 Online Softmax：边读块边修正，数学上精确",
+          "group": "navigation",
+          "score": 40.5,
+          "snippet": "回顾安全 softmax（2.2.4 节）：对一行 x，维护三个量——最大值 m、指数向量 f = e^x - m、指数和 = f，则 softmax(x) = f/。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "导航",
+      "query": "9.2.2.3",
+      "expected": [
+        "#tools/s-9.2.2.3"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#tools/s-9.2.2.3",
+          "title": "9.2.2.3 仿真器性能采集（CPU 仿真）",
+          "group": "navigation",
+          "score": 38,
+          "snippet": "阶段作用：无 NPU 时，用 toolkit 内置软件仿真平台（PEM/camodel）执行 caller 并注入 DFX 采集内核，得到指令级/源码级/每核耗时数据。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "导航",
+      "query": "数学 2.1",
+      "expected": [
+        "#math/s-2.1"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#math/s-2.1",
+          "title": "2.1 线性代数：向量、矩阵乘法、转置、范数、特征值",
+          "group": "navigation",
+          "score": 30.8488,
+          "snippet": "——理解 Embedding 和 Attention 中的 QK⊤ 所需。"
+        },
+        {
+          "hash": "#math",
+          "title": "数学附录",
+          "group": "exact",
+          "score": 2.2687,
+          "snippet": "…概率与信息论 | 分布与损失\n\n两个输入分数都是 0 时，Softmax 的输出是什么？"
+        },
+        {
+          "hash": "#math/s-1",
+          "title": "1 大语言模型的数学基础",
+          "group": "exact",
+          "score": 2.0089,
+          "snippet": ""
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "导航",
+      "query": "Tiling",
+      "expected": [
+        "#tiling",
+        "#tiling/s-7.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#tiling",
+          "title": "Tiling 优化",
+          "group": "exact",
+          "score": 20.0055,
+          "snippet": "…FlashAttention 与工程调优。\n\n芯片算得飞快、数据却搬不过来——Tiling 通过\"切块 + 复用\"把显存搬运量压下去。本章沿\"一个元素 → 一个矩阵 → 一行归约 → 一个 Attention…"
+        },
+        {
+          "hash": "#tiling/s-7.1",
+          "title": "7.1 引言：Tiling 要解决的问题",
+          "group": "exact",
+          "score": 18.5679,
+          "snippet": "…但\"能跑\"和\"跑得快\"之间隔着一道大模型工程师每天都要跨的坎：芯片算得飞快，数据却搬不过来。本章的主题 Tiling（分块），就是跨越这道坎的核心方法论——而且我们是昇腾算子开发者，全章的账都算在达芬奇架构的 Cube…"
+        },
+        {
+          "hash": "#tiling/s-7.4",
+          "title": "7.4 分块 GEMM：Tiling 的核心矛盾",
+          "group": "exact",
+          "score": 18.191,
+          "snippet": "…fp16 乘加，三代未变）。GEMM 也是复用空间最大、对块大小最敏感的算子——Tiling 的全部核心矛盾（访存量 vs 容量 vs 并行度）在它身上体现得最充分。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "导航",
+      "query": "msOpProf",
+      "expected": [
+        "#tools/s-9.2"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#tools/s-9.2",
+          "title": "9.2 msOpProf：算子性能采集",
+          "group": "exact",
+          "score": 21.8841,
+          "snippet": "msOpProf：准备 aclnn 调用程序，选择上板或仿真采集，检查采集结果并比较四种采集入口。"
+        },
+        {
+          "hash": "#tools/s-9.2.2.3",
+          "title": "9.2.2.3 仿真器性能采集（CPU 仿真）",
+          "group": "exact",
+          "score": 8.9143,
+          "snippet": "…--output=./out），位置参数不带任何前缀、靠\"站在第几个位置\"识别。msopprof 把被采集的可执行文件定义为位置参数：第一个不带 -- 的 token 起、至命令末尾，全部归 app（含…"
+        },
+        {
+          "hash": "#tools",
+          "title": "AscendC 开发调测常用工具",
+          "group": "exact",
+          "score": 5.2191,
+          "snippet": "…执行测试，用 NumPy 或 msaccucmp 检查输出精度。 > - 用 msOpProf 采集上板或仿真数据，区分仿真器运行时间与算子耗时。\n\n本章以 AddCustom 加法算子为例。9.1…"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "导航",
+      "query": "msOpGen",
+      "expected": [
+        "#tools/s-9.1"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#tools/s-9.1",
+          "title": "9.1 msOpGen：算子工程生成、编译部署与功能验证",
+          "group": "exact",
+          "score": 19.3927,
+          "snippet": "msOpGen：从 JSON 原型生成工程，编译并部署算子，再用 msopst 执行测试，核对 FP16 输出与参考值。"
+        },
+        {
+          "hash": "#tools/s-9.1.1",
+          "title": "9.1.1 工具简介",
+          "group": "exact",
+          "score": 8.6024,
+          "snippet": "完成算子分析和原型定义后，可使用MindStudio Ops Generator（算子工程工具，msOpGen）生成自定义算子工程，并进行编译部署。工具具有如下功能："
+        },
+        {
+          "hash": "#tools",
+          "title": "AscendC 开发调测常用工具",
+          "group": "exact",
+          "score": 5.016,
+          "snippet": "…上采集。\n\n学习目标 > - 根据 AddCustom 的 JSON 原型，用 msOpGen 生成算子工程，完成编译和部署。 > - 用 msopst 执行测试，用 NumPy 或 msaccucmp…"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "导航",
+      "query": "注意力机制",
+      "expected": [
+        "#transformer/s-2.1.2",
+        "#transformer/s-2.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.1.2",
+          "title": "2.1.2 注意力的核心思想：按内容检索的加权平均",
+          "group": "exact",
+          "score": 7.1054,
+          "snippet": "注意力机制把这个过程搬进网络：每个 token 同时扮演三个角色——它带着自己的 Query 去问全序列，也把自己的 Key 和 Value 摆出来供别人检索。\"自注意力（self-attention）\"的\"自\"就体现在：…"
+        },
+        {
+          "hash": "#transformer/s-2.10",
+          "title": "2.10 MLA：多头潜在注意力",
+          "group": "exact",
+          "score": 5.5108,
+          "snippet": "MLA 通过低秩表示压缩缓存所需的信息。比较方案时，可以从每个 token 需要保存多少元素算起。"
+        },
+        {
+          "hash": "#transformer/s-2.4.1",
+          "title": "2.4.1 注意力天生\"不知道顺序\"",
+          "group": "exact",
+          "score": 5.2801,
+          "snippet": "…内容不变——这叫置换等变性。对语言这是致命的：\"狗咬人\"和\"人咬狗\"的 token 集合相同，注意力算出的相关性完全一样。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "术语",
+      "query": "UB",
+      "expected": [
+        "#ascendc/s-4.2.1",
+        "#transformer/s-2.5.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.2.1",
+          "title": "4.2.1 沿着一对读数分清两层搬运",
+          "group": "recommended",
+          "score": 20.2215,
+          "snippet": "…GM（Global Memory） 是设备各核能访问的全局内存，足以放下整条曲线。UB（Unified Buffer） 是本例中每个矢量核使用的片上工作区，只放眼前这一段。图里挑出第二个时刻，其余各项走同样的路。"
+        },
+        {
+          "hash": "#ascendc/s-4.4",
+          "title": "4.4 谁能复用这块 UB",
+          "group": "exact",
+          "score": 5.2991,
+          "snippet": "逐步操作队列的分配、入队、出队和释放，判断谁在使用这块 UB，下一轮何时能复用它。"
+        },
+        {
+          "hash": "#ascendc/s-4.8.1",
+          "title": "4.8.1 第一笔账，每核有几轮，UB 还有多少",
+          "group": "exact",
+          "score": 4.2152,
+          "snippet": "…分别按要求对齐，再加上其他队列、TBuf 和高阶接口的临时空间。还要核对平台可用 UB、队列和事件资源。表中的 96 KiB 只是一个配置的申请量。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "术语",
+      "query": "统一缓冲区",
+      "expected": [
+        "#ascendc/s-4.2.1",
+        "#transformer/s-2.5.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.2.1",
+          "title": "4.2.1 沿着一对读数分清两层搬运",
+          "group": "recommended",
+          "score": 20.2215,
+          "snippet": "…GM（Global Memory） 是设备各核能访问的全局内存，足以放下整条曲线。UB（Unified Buffer） 是本例中每个矢量核使用的片上工作区，只放眼前这一段。图里挑出第二个时刻，其余各项走同样的路。"
+        },
+        {
+          "hash": "#ascendc/s-4.4",
+          "title": "4.4 谁能复用这块 UB",
+          "group": "exact",
+          "score": 5.2991,
+          "snippet": "逐步操作队列的分配、入队、出队和释放，判断谁在使用这块 UB，下一轮何时能复用它。"
+        },
+        {
+          "hash": "#ascendc/s-4.8.1",
+          "title": "4.8.1 第一笔账，每核有几轮，UB 还有多少",
+          "group": "exact",
+          "score": 4.2152,
+          "snippet": "…分别按要求对齐，再加上其他队列、TBuf 和高阶接口的临时空间。还要核对平台可用 UB、队列和事件资源。表中的 96 KiB 只是一个配置的申请量。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "术语",
+      "query": "unified buffer",
+      "expected": [
+        "#ascendc/s-4.2.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.2.1",
+          "title": "4.2.1 沿着一对读数分清两层搬运",
+          "group": "recommended",
+          "score": 22.7215,
+          "snippet": "…GM（Global Memory） 是设备各核能访问的全局内存，足以放下整条曲线。UB（Unified Buffer） 是本例中每个矢量核使用的片上工作区，只放眼前这一段。图里挑出第二个时刻，其余各项走同样的路。"
+        },
+        {
+          "hash": "#ascendc/s-4.4",
+          "title": "4.4 谁能复用这块 UB",
+          "group": "exact",
+          "score": 5.2991,
+          "snippet": "逐步操作队列的分配、入队、出队和释放，判断谁在使用这块 UB，下一轮何时能复用它。"
+        },
+        {
+          "hash": "#ascendc/s-4.8.1",
+          "title": "4.8.1 第一笔账，每核有几轮，UB 还有多少",
+          "group": "exact",
+          "score": 4.2152,
+          "snippet": "…分别按要求对齐，再加上其他队列、TBuf 和高阶接口的临时空间。还要核对平台可用 UB、队列和事件资源。表中的 96 KiB 只是一个配置的申请量。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "术语",
+      "query": "double buffer",
+      "expected": [
+        "#ascendc/s-4.4.2",
+        "#ascendc/s-4.8"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.8",
+          "title": "4.8 双缓冲值得开吗",
+          "group": "exact",
+          "score": 9.8141,
+          "snippet": "在一轮和四轮之间切换，比较双缓冲多占的 UB 和能重叠的搬运时间。用假设耗时样本观察异常值对均值和中位数的影响。"
+        },
+        {
+          "hash": "#ascendc/s-4.4.2",
+          "title": "4.4.2 深度为一为什么还能双缓冲",
+          "group": "exact",
+          "score": 8.3762,
+          "snippet": "…对齐时，三条队列每核合计 3BT×4 字节。T=16 时，单缓冲要 192 B，双缓冲要 384 B。这里还没算临时变量占用的缓冲、高阶接口的临时区和其他对齐开销。核内空间够用，也要检查队列与事件资源。…"
+        },
+        {
+          "hash": "#architecture/s-5.7.2",
+          "title": "5.7.2 容量约束：UB/L1/L0 决定 Tiling 上限",
+          "group": "exact",
+          "score": 3.8189,
+          "snippet": "双缓冲下 tile 上限的推导（以 Vector 算子为例）："
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "术语",
+      "query": "向量核",
+      "expected": [
+        "#architecture/s-5.3.3",
+        "#ascendc/s-4.3",
+        "#architecture/s-5.1.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.3",
+          "title": "4.3 跟一个元素进入 Vector 核",
+          "group": "exact",
+          "score": 8.1565,
+          "snippet": "在向量加法图中把下标从 2047 调到 2048，观察核号和 UB 槽位怎样变化。回到温度例子，看 Vector 核如何先做减法，再取绝对值。"
+        },
+        {
+          "hash": "#architecture/s-5.3.3",
+          "title": "5.3.3 Vector 核与 UB：192KB 的 bank 世界",
+          "group": "exact",
+          "score": 6.6886,
+          "snippet": "…的所有源 / 目的数据都必须在 UB 中，首地址与操作长度通常要求 32B 对齐。"
+        },
+        {
+          "hash": "#architecture/s-5.5.2",
+          "title": "5.5.2 Vector 核革命：Membase → Regbase 与 SIMD/SIMT 混合编程",
+          "group": "exact",
+          "score": 6.6886,
+          "snippet": "…GPU 的寄存器模型靠拢，同时保留 SIMD 的高吞吐。可以理解为：A5 的 Vector 核 = 「GPU 式寄存器灵活性」+「达芬奇式 SIMD 吞吐」的融合。写过 CUDA 的开发者在 A5…"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "术语",
+      "query": "量化 零点",
+      "expected": [
+        "#quantization/s-6.3.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#quantization/s-6.3.1",
+          "title": "6.3.1 仿射量化：scale 与 zero_point",
+          "group": "exact",
+          "score": 12.6351,
+          "snippet": "zero_point（ z ）：实数 0 对应的整数格点编号，保证 0 能被精确表示（padding、ReLU 的 0 都靠它）。"
+        },
+        {
+          "hash": "#quantization/s-6.3.3",
+          "title": "6.3.3 校准：scale 到底怎么定",
+          "group": "exact",
+          "score": 3.2328,
+          "snippet": "至此，\"量化一个数\"的全部 machinery 已经就位：格子（整数/浮点格式）+ 格距（scale）+ 零点（zero_point）+ 选格距的策略（校准）。接下来把镜头拉远：一个张量里有成千上万个数，它们共用一套格子吗？"
+        },
+        {
+          "hash": "#quantization/s-6.6.4",
+          "title": "6.6.4 一个完整的部署流水线",
+          "group": "exact",
+          "score": 3.1928,
+          "snippet": "→ 输出 × scale_w × scale_a（+ zero_point 修正）→ FP16/BF16 写回"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "术语",
+      "query": "A2 UB 大小",
+      "expected": [
+        "#architecture/s-5.3.3",
+        "#architecture/s-5.6.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#architecture/s-5.3.3",
+          "title": "5.3.3 Vector 核与 UB：192KB 的 bank 世界",
+          "group": "recommended",
+          "score": 56.4984,
+          "snippet": "A2/A3 UB 总容量 = 192 KB"
+        },
+        {
+          "hash": "#architecture/s-5.6.1",
+          "title": "5.6.1 关键规格一张表",
+          "group": "recommended",
+          "score": 51.0669,
+          "snippet": "规格项：UB（每 Vector 核）；A2 · 910B（典型）：192 KB；A3 · 910C（满配推算）：192 KB；A5 · 950PR：256 KB（可用 248 KB）；A5 ·…"
+        },
+        {
+          "hash": "#architecture/s-5.9",
+          "title": "5.9 本章小结",
+          "group": "exact",
+          "score": 35.1553,
+          "snippet": "基准架构 A2（5.3）：16×16×16 分形矩阵乘、UB 192KB 的 bank 世界、512B/64B/32B 对齐硬约束、FixPipe 随路量化与激活。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "容量",
+        "规格",
+        "总容量"
+      ]
+    },
+    {
+      "group": "术语",
+      "query": "A5 UB",
+      "expected": [
+        "#architecture/s-5.5.5",
+        "#architecture/s-5.6.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#architecture/s-5.5.5",
+          "title": "5.5.5 存储层次升级：UB 256KB 与 128MB L2",
+          "group": "recommended",
+          "score": 34.2759,
+          "snippet": "A5 UB 总容量 = 256 KB（A2/A3 为 192 KB）"
+        },
+        {
+          "hash": "#architecture/s-5.6.1",
+          "title": "5.6.1 关键规格一张表",
+          "group": "recommended",
+          "score": 29.2758,
+          "snippet": "规格项：UB（每 Vector 核）；A2 · 910B（典型）：192 KB；A3 · 910C（满配推算）：192 KB；A5 · 950PR：256 KB（可用 248 KB）；A5 ·…"
+        },
+        {
+          "hash": "#tiling/s-7.1",
+          "title": "7.1 引言：Tiling 要解决的问题",
+          "group": "exact",
+          "score": 12.8107,
+          "snippet": "两笔账（容量账：32 MB 矩阵 vs A5 UB 248 KB 案板；时间账：950DT 搬 1 字节够算 122 次、A2 够算 221 次）引出四约束账本与主块/尾块/DataBlock 术语。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "问法",
+      "query": "A5的UB有多大",
+      "expected": [
+        "#architecture/s-5.5.5",
+        "#architecture/s-5.6.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#architecture/s-5.5.5",
+          "title": "5.5.5 存储层次升级：UB 256KB 与 128MB L2",
+          "group": "recommended",
+          "score": 56.4814,
+          "snippet": "A5 UB 总容量 = 256 KB（A2/A3 为 192 KB）"
+        },
+        {
+          "hash": "#architecture/s-5.6.1",
+          "title": "5.6.1 关键规格一张表",
+          "group": "recommended",
+          "score": 51.2045,
+          "snippet": "规格项：UB（每 Vector 核）；A2 · 910B（典型）：192 KB；A3 · 910C（满配推算）：192 KB；A5 · 950PR：256 KB（可用 248 KB）；A5 ·…"
+        },
+        {
+          "hash": "#tiling/s-7.1.1",
+          "title": "7.1.1 两笔账：为什么不能把整个张量一次性搬进片上内存",
+          "group": "exact",
+          "score": 34.5709,
+          "snippet": "…4096 的 fp16 矩阵占 4096^2 × 2B = 32MB ，而 A5 每个 Vector 核的 UB 只有 256 KB（用户可用约 248 KB）——差了约 130 倍；A2 的…"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "容量",
+        "规格",
+        "总容量"
+      ]
+    },
+    {
+      "group": "问法",
+      "query": "UB 大小 怎么查",
+      "expected": [
+        "#architecture/s-5.7.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#architecture/s-5.7.2",
+          "title": "5.7.2 容量约束：UB/L1/L0 决定 Tiling 上限",
+          "group": "recommended",
+          "score": 23.832,
+          "snippet": " 2×T×2 + 2×T×2 + T×2 ≤ UB 容量"
+        },
+        {
+          "hash": "#ascendc/s-4.4",
+          "title": "4.4 谁能复用这块 UB",
+          "group": "exact",
+          "score": 5.2991,
+          "snippet": "逐步操作队列的分配、入队、出队和释放，判断谁在使用这块 UB，下一轮何时能复用它。"
+        },
+        {
+          "hash": "#ascendc/s-4.8.1",
+          "title": "4.8.1 第一笔账，每核有几轮，UB 还有多少",
+          "group": "exact",
+          "score": 4.4702,
+          "snippet": "…分别按要求对齐，再加上其他队列、TBuf 和高阶接口的临时空间。还要核对平台可用 UB、队列和事件资源。表中的 96 KiB 只是一个配置的申请量。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "容量",
+        "规格",
+        "总容量",
+        "GetCoreMemSize",
+        "查询接口"
+      ]
+    },
+    {
+      "group": "问法",
+      "query": "TQue深度为1为什么还能双缓冲",
+      "expected": [
+        "#ascendc/s-4.4.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.4.2",
+          "title": "4.4.2 深度为一为什么还能双缓冲",
+          "group": "recommended",
+          "score": 42.6783,
+          "snippet": "参数：TQue 的 depth；它回答的问题：同一队列在出队前需要连续入队几次？；取 T=16 时的含义：入队、出队交替，深度取 1"
+        },
+        {
+          "hash": "#ascendc/s-4.8",
+          "title": "4.8 双缓冲值得开吗",
+          "group": "partial",
+          "score": 17.8305,
+          "snippet": "图4.8-1 单双缓冲与性能对照"
+        },
+        {
+          "hash": "#tiling/s-7.3.2",
+          "title": "7.3.2 最小内核：host tiling 函数 + 核内流水",
+          "group": "partial",
+          "score": 10.8164,
+          "snippet": "constexpr uint32_t BUFFER_NUM = 2; // 双缓冲：搬第 i+1 块时算第 i 块"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "值得",
+        "必要",
+        "开销"
+      ]
+    },
+    {
+      "group": "问法",
+      "query": "双缓冲有必要吗",
+      "expected": [
+        "#ascendc/s-4.8",
+        "#ascendc/s-4.8.1",
+        "#ascendc/s-4.8.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.8",
+          "title": "4.8 双缓冲值得开吗",
+          "group": "recommended",
+          "score": 30.4975,
+          "snippet": "在一轮和四轮之间切换，比较双缓冲多占的 UB 和能重叠的搬运时间。用假设耗时样本观察异常值对均值和中位数的影响。"
+        },
+        {
+          "hash": "#ascendc/s-4.4.2",
+          "title": "4.4.2 深度为一为什么还能双缓冲",
+          "group": "exact",
+          "score": 8.5662,
+          "snippet": "…对齐时，三条队列每核合计 3BT×4 字节。T=16 时，单缓冲要 192 B，双缓冲要 384 B。这里还没算临时变量占用的缓冲、高阶接口的临时区和其他对齐开销。核内空间够用，也要检查队列与事件资源。…"
+        },
+        {
+          "hash": "#ascendc/s-4.8.6",
+          "title": "4.8.6 每次改一个量，最后决定保留还是撤回",
+          "group": "exact",
+          "score": 3.5581,
+          "snippet": "为什么最后要回头交叉复测？加核会缩短每核区间，扩大块长也会减少轮数。前两步各自最快的配置合在一起，可能让双缓冲失去发挥的机会。若换成 37 项，有效数据总共才 444 B，此时优先看减少一次启动、合并几个小请求或沿用原路径能否缩短用户等待。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "值得",
+        "必要",
+        "开销"
+      ]
+    },
+    {
+      "group": "问法",
+      "query": "尾块怎么处理",
+      "expected": [
+        "#tiling/s-7.3.3",
+        "#ascendc/s-4.5.2",
+        "#tiling/s-7.4.6"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#tiling/s-7.3.3",
+          "title": "7.3.3 尾块与对齐：正确性先于性能",
+          "group": "recommended",
+          "score": 29.8984,
+          "snippet": "向上对齐 + 掩码：把尾块补到对齐长度搬入，计算后用掩码只写回有效元素。"
+        },
+        {
+          "hash": "#architecture/s-5.7.1",
+          "title": "5.7.1 形状与对齐约束：分形、bank 与尾块处理",
+          "group": "exact",
+          "score": 8.7018,
+          "snippet": "与 GPU 对比：GPU 上非对齐形状通常只是性能下降（访存不合并）或可捕获错误；昇腾上分形 / 对齐不足会直接硬件异常。所以昇腾算子的尾块处理是正确性必需，而非性能优化可选项。"
+        },
+        {
+          "hash": "#tiling/s-7.1.3",
+          "title": "7.1.3 核心术语：主块、尾块、对齐与 Tiling 函数",
+          "group": "exact",
+          "score": 8.5164,
+          "snippet": "尾块（tail tile / partial tile）：最后一块装不满，有效元素数 = N 块长 （整除时没有尾块）。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "DataCopyPad",
+        "对齐",
+        "tailLength"
+      ]
+    },
+    {
+      "group": "问法",
+      "query": "没有NPU怎么做性能采集",
+      "expected": [
+        "#tools/s-9.2.2.3"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#tools/s-9.2.2.3",
+          "title": "9.2.2.3 仿真器性能采集（CPU 仿真）",
+          "group": "recommended",
+          "score": 30.8216,
+          "snippet": "阶段作用：无 NPU 时，用 toolkit 内置软件仿真平台（PEM/camodel）执行 caller 并注入 DFX 采集内核，得到指令级/源码级/每核耗时数据。"
+        },
+        {
+          "hash": "#tools/s-9.2.3",
+          "title": "9.2.3 四种采集入口的选择",
+          "group": "exact",
+          "score": 10.7307,
+          "snippet": "真实算子性能采集的分层实践（工程中是组合使用，不是单一方式）："
+        },
+        {
+          "hash": "#tools",
+          "title": "AscendC 开发调测常用工具",
+          "group": "exact",
+          "score": 3.6846,
+          "snippet": "以 AddCustom 为例，学习生成算子工程、验证计算结果和采集性能数据。\n\n先完成 9.1 的精度验证，再用 9.2 的调用程序采集性能数据。无卡时可通过仿真查看指令和核间负载，实际带宽与硬件计数器指标需要在…"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "仿真",
+        "simulator",
+        "PEM",
+        "无 NPU"
+      ]
+    },
+    {
+      "group": "问法",
+      "query": "Softmax为什么要减最大值",
+      "expected": [
+        "#transformer/s-2.2.4"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.2.4",
+          "title": "2.2.4 softmax 的数值稳定性：减 rowmax",
+          "group": "recommended",
+          "score": 37.5226,
+          "snippet": "直接算 e^s_i 会溢出：fp16 最大约 65504， e^12 就超了。标准做法是整行减去最大值："
+        },
+        {
+          "hash": "#triton/s-3.4.2",
+          "title": "3.4.2 教程 02：融合 Softmax",
+          "group": "exact",
+          "score": 8.4007,
+          "snippet": "数值稳定的朴素 Softmax（逐行减最大值防止溢出）在 PyTorch 中的中间结果读写次数："
+        },
+        {
+          "hash": "#triton/s-3.11.3",
+          "title": "3.11.3 计算与数据操作",
+          "group": "exact",
+          "score": 2.9479,
+          "snippet": "技巧：数值稳定三件套 max → sub → exp；tl.math.rsqrt 快于 1 / tl.sqrt。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "最大值",
+        "数值稳定"
+      ]
+    },
+    {
+      "group": "问法",
+      "query": "怎么创建算子工程",
+      "expected": [
+        "#tools/s-9.1.3",
+        "#tools/s-9.1.3.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#tools/s-9.1.3",
+          "title": "9.1.3 算子工程创建",
+          "group": "recommended",
+          "score": 30.492,
+          "snippet": ""
+        },
+        {
+          "hash": "#tools/s-9.1.3.2",
+          "title": "9.1.3.2 命令执行",
+          "group": "recommended",
+          "score": 23.8311,
+          "snippet": "参数名称：-m，--mode；参数描述：生成交付件模式。 - 0：创建新的算子工程，若指定的路径下已存在算子工程，则会报错退出。 - 1：在已有的算子工程中追加算子。 默认值：0。；是否必选：否"
+        },
+        {
+          "hash": "#tools/s-9.2.2",
+          "title": "9.2.2 案例：算子工程 aclnn 算子性能采集（AddCustom）",
+          "group": "exact",
+          "score": 7.3567,
+          "snippet": "本案例的算子来自算子工程：build.sh 编译产出 libcust_opapi.so 并经 .run 部署，caller 走完整 aclnn 两段式 API 链路发起真实 kernel launch。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "msOpGen",
+        "原型",
+        "工程生成"
+      ]
+    },
+    {
+      "group": "代码与容错",
+      "query": "__NPU_ARCH__",
+      "expected": [
+        "#architecture/s-5.2.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#architecture/s-5.2.2",
+          "title": "5.2.2 __NPU_ARCH__ 与 soc_version：代码眼中的硬件",
+          "group": "exact",
+          "score": 25.595,
+          "snippet": "// Device 侧：用 __NPU_ARCH__ 做编译期隔离"
+        },
+        {
+          "hash": "#architecture/s-5.8.3",
+          "title": "5.8.3 官方迁移指南与算子库实践",
+          "group": "exact",
+          "score": 10.7425,
+          "snippet": "以 __NPU_ARCH__ 为主线（2201→3510），用编译宏隔离 Device 侧特性、用 SocVersion 隔离 Host 侧 Tiling。"
+        },
+        {
+          "hash": "#architecture/s-5.2.1",
+          "title": "5.2.1 Atlas 产品系列与芯片的对应关系",
+          "group": "exact",
+          "score": 7.2955,
+          "snippet": "…训练服务器、Atlas 800I A2 推理服务器、Atlas 300I Duo 等；架构号 __NPU_ARCH__：2201"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "代码与容错",
+      "query": "AscendC::DataCopyPad",
+      "expected": [
+        "#ascendc/s-4.5.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.5.2",
+          "title": "4.5.2 外部只给 N 项，怎样双向搬运",
+          "group": "exact",
+          "score": 21.6911,
+          "snippet": " AscendC::DataCopyPad(xLocal, xGm[start], copy, pad);"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "代码与容错",
+      "query": "tl.load mask",
+      "expected": [
+        "#triton/s-3.3.4"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#triton/s-3.4.5",
+          "title": "3.4.5 教程 05：层归一化",
+          "group": "exact",
+          "score": 16.0999,
+          "snippet": " a = tl.load(X + cols, mask=cols < N, other=0.).to(tl.float32)"
+        },
+        {
+          "hash": "#triton/s-3.3.4",
+          "title": "3.3.4 掩码与越界保护",
+          "group": "exact",
+          "score": 14.6174,
+          "snippet": "x = tl.load(x_ptr + offsets, mask=mask, other=-float('inf')) # other 指定越界填充值"
+        },
+        {
+          "hash": "#triton/s-3.11.2",
+          "title": "3.11.2 内存访问",
+          "group": "exact",
+          "score": 13.9453,
+          "snippet": "row = tl.load(input_ptrs, mask=col_offsets < n_cols, other=-float('inf')) # 教程 02"
+        }
+      ],
+      "firstRelevantRank": 2,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 0.5,
+      "expanded": []
+    },
+    {
+      "group": "代码与容错",
+      "query": "GetCoreMemSize",
+      "expected": [
+        "#architecture/s-5.7.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#architecture/s-5.7.2",
+          "title": "5.7.2 容量约束：UB/L1/L0 决定 Tiling 上限",
+          "group": "exact",
+          "score": 10.1969,
+          "snippet": "各级缓冲容量直接决定 tile 大小上限。官方建议用 GetCoreMemSize 查询而非硬编码："
+        },
+        {
+          "hash": "#architecture/s-5.8.3",
+          "title": "5.8.3 官方迁移指南与算子库实践",
+          "group": "exact",
+          "score": 10.1969,
+          "snippet": "□ 是否硬编码 UB/L0C 容量 → 改 GetCoreMemSize（192→256、128→256）"
+        },
+        {
+          "hash": "#architecture/s-5.2.2",
+          "title": "5.2.2 __NPU_ARCH__ 与 soc_version：代码眼中的硬件",
+          "group": "exact",
+          "score": 5.7191,
+          "snippet": "…PlatformAscendC::GetCurNpuArch() 获取架构号枚举（如 DAV_3510），用 GetCoreMemSize() 获取各级缓冲容量；Host 侧 / 运维可用 npu-smi info 查询芯片型号与拓扑。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "代码与容错",
+      "query": "softmax 数值稳定",
+      "expected": [
+        "#transformer/s-2.2.4"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.2.4",
+          "title": "2.2.4 softmax 的数值稳定性：减 rowmax",
+          "group": "recommended",
+          "score": 37.5226,
+          "snippet": "直接算 e^s_i 会溢出：fp16 最大约 65504， e^12 就超了。标准做法是整行减去最大值："
+        },
+        {
+          "hash": "#triton/s-3.4.2",
+          "title": "3.4.2 教程 02：融合 Softmax",
+          "group": "exact",
+          "score": 8.4007,
+          "snippet": "数值稳定的朴素 Softmax（逐行减最大值防止溢出）在 PyTorch 中的中间结果读写次数："
+        },
+        {
+          "hash": "#triton/s-3.11.3",
+          "title": "3.11.3 计算与数据操作",
+          "group": "exact",
+          "score": 2.9479,
+          "snippet": "技巧：数值稳定三件套 max → sub → exp；tl.math.rsqrt 快于 1 / tl.sqrt。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": [
+        "最大值",
+        "数值稳定"
+      ]
+    },
+    {
+      "group": "代码与容错",
+      "query": "softmx 数值稳定",
+      "expected": [
+        "#transformer/s-2.2.4"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.2.4",
+          "title": "2.2.4 softmax 的数值稳定性：减 rowmax",
+          "group": "exact",
+          "score": 15.9115,
+          "snippet": "直接算 e^s_i 会溢出：fp16 最大约 65504， e^12 就超了。标准做法是整行减去最大值："
+        },
+        {
+          "hash": "#triton/s-3.4.2",
+          "title": "3.4.2 教程 02：融合 Softmax",
+          "group": "exact",
+          "score": 7.2382,
+          "snippet": "数值稳定的朴素 Softmax（逐行减最大值防止溢出）在 PyTorch 中的中间结果读写次数："
+        },
+        {
+          "hash": "#triton/s-3.11.3",
+          "title": "3.11.3 计算与数据操作",
+          "group": "exact",
+          "score": 2.5678,
+          "snippet": "技巧：数值稳定三件套 max → sub → exp；tl.math.rsqrt 快于 1 / tl.sqrt。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "correction": "softmax",
+      "expanded": []
+    },
+    {
+      "group": "代码与容错",
+      "query": "til",
+      "expected": [
+        "#tiling",
+        "#tiling/s-7.1",
+        "#transformer/s-2.5.3"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#tiling",
+          "title": "Tiling 优化",
+          "group": "exact",
+          "score": 1.699,
+          "snippet": "…FlashAttention 与工程调优。\n\n芯片算得飞快、数据却搬不过来——Tiling 通过\"切块 + 复用\"把显存搬运量压下去。本章沿\"一个元素 → 一个矩阵 → 一行归约 → 一个 Attention…"
+        },
+        {
+          "hash": "#tiling/s-7.1",
+          "title": "7.1 引言：Tiling 要解决的问题",
+          "group": "exact",
+          "score": 1.3235,
+          "snippet": "…拆完了 Transformer 的数学骨架，第三章见识了 Triton 的 tile 级抽象。但\"能跑\"和\"跑得快\"之间隔着一道大模型工程师每天都要跨的坎：芯片算得飞快，数据却搬不过来。本章的主题…"
+        },
+        {
+          "hash": "#tiling/s-7.4",
+          "title": "7.4 分块 GEMM：Tiling 的核心矛盾",
+          "group": "exact",
+          "score": 1.2251,
+          "snippet": "…fp16 乘加，三代未变）。GEMM 也是复用空间最大、对块大小最敏感的算子——Tiling 的全部核心矛盾（访存量 vs 容量 vs 并行度）在它身上体现得最充分。"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1,
+      "expanded": []
+    },
+    {
+      "group": "代码与容错",
+      "query": "softmx",
+      "expected": [
+        "#transformer/s-2.2.4",
+        "#transformer/s-2.5.4",
+        "#triton/s-3.4.2",
+        "#tiling/s-7.5"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#tiling/s-7.5.2",
+          "title": "7.5.2 两遍扫描与在线累积：从 safe softmax 到 Online Softmax",
+          "group": "exact",
+          "score": 5.4776,
+          "snippet": "(1) 三遍 → 两遍（safe softmax）：第一遍求 m = _i x_i ，第二遍求 = _i e^x_i - m ，第三遍输出 e^x_i - m/ 。若整行能装进一个 UB tile，…"
+        },
+        {
+          "hash": "#triton/s-3.4.2",
+          "title": "3.4.2 教程 02：融合 Softmax",
+          "group": "exact",
+          "score": 4.4225,
+          "snippet": "assert torch.allclose(softmax(x), torch.softmax(x, axis=1))"
+        },
+        {
+          "hash": "#tiling/s-7.5",
+          "title": "7.5 Softmax 与归约：沿归约轴分块的正确性",
+          "group": "exact",
+          "score": 4.1054,
+          "snippet": "归约不能朴素分块（局部 softmax 反例）；Online Softmax 用 (m, ℓ) 运行统计 + rescale 精确合并；\"局部统计 + 合并\"模式贯穿全章。"
+        }
+      ],
+      "firstRelevantRank": 2,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 0.5,
+      "correction": "softmax",
+      "expanded": []
+    }
+  ]
+}

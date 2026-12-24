@@ -1,0 +1,14 @@
+✖ V01 device availability survives word order, modifiers and negated faults (17.1395ms)
+✖ V02 single-model capacity needs evidence binding the requested level and model (8.0942ms)
+✖ V03 multiword terms own their spans once regardless of case, whitespace or repetition (16.0913ms)
+✖ V05 complete qualified and snake_case identifiers stay discoverable while typing (5.1954ms)
+✖ V06 acronym-led names use the same identity and evidence for all spellings (11.7714ms)
+✖ V07 corpus statistics follow actual compiled text and newly added sections (0.3188ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 0
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 229.7395

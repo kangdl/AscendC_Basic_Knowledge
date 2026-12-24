@@ -200,6 +200,7 @@ h1, h2, h3 { margin: 0; }
 .flow strong { color: var(--sage-ink); font-size: 14px; }
 .flow li span { color: var(--muted); font-size: 13px; margin-top: 3px; }
 .table-scroll { border: 1px solid var(--rule); border-radius: 8px; overflow: auto; margin: 16px 0; }
+td[data-search-cell] { background: var(--accent-light); box-shadow: inset 0 0 0 2px var(--accent); }
 table { border-collapse: collapse; width: 100%; text-align: left; font-size: 14px; }
 thead { background: var(--rail); }
 th, td { padding: 8px 12px; vertical-align: top; }
@@ -236,19 +237,44 @@ summary { cursor: pointer; font-size: 14px; }
 .pagination small, .pagination strong { display: block; }
 .pagination small { color: var(--muted); }
 
-dialog { width: min(560px, calc(100% - 28px)); max-height: min(70vh, 620px); margin: min(14vh, 125px) auto 0; border: 1px solid var(--rule); border-radius: 12px; padding: 18px; color: var(--ink); background: var(--paper); box-shadow: 0 12px 42px #29282024; }
+dialog { width: min(760px, calc(100% - 28px)); max-height: min(80vh, 760px); margin: min(10vh, 92px) auto 0; border: 1px solid var(--rule); border-radius: 10px; padding: 0; color: var(--ink); background: var(--paper); box-shadow: 0 12px 42px #29282024; overflow: hidden; }
+dialog[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
 dialog::backdrop { background: #29282069; }
-.dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px 20px 0; }
 .dialog-heading h2 { font: 700 23px var(--serif); }
 .text-button { background: transparent; border: 1px solid var(--rule); border-radius: 5px; font: 13px var(--sans); padding: 3px 7px; }
 .text-button:hover { color: var(--accent); border-color: var(--accent); }
-.search-field { display: flex; align-items: center; gap: 8px; margin: 13px 0; padding: 5px 9px; background: var(--card); border: 1px solid var(--rule); border-radius: 6px; }
+.search-field { display: flex; align-items: center; gap: 8px; margin: 13px 20px; padding: 7px 10px; background: var(--card); border: 1px solid var(--rule); border-radius: 6px; }
 .search-field:focus-within { border-color: var(--accent); }
-.search-field input { width: 100%; padding: 3px; border: 0; outline: 0; background: transparent; }
-.results-label { font-size: 13px; color: var(--muted); margin: 5px 0; }
-#search-results a { display: block; padding: 6px 8px; text-decoration: none; border-radius: 5px; font-size: 14px; }
-#search-results a:hover, #search-results a:focus-visible { background: var(--rail); }
+.search-field input { width: 100%; padding: 3px; border: 0; outline: 1px solid transparent; outline-offset: 2px; background: transparent; }
+#search-results { min-height: 190px; overflow: auto; padding: 0 16px 18px; }
+.results-label { font-size: 13px; color: var(--muted); margin: 5px 4px 9px; }
+#search-results ul { display: grid; gap: 5px; }
+#search-results a { display: block; padding: 9px 10px; text-decoration: none; border-radius: 6px; font-size: 14px; border: 1px solid transparent; }
+#search-results a:hover, #search-results a:focus-visible, #search-results a[aria-selected="true"] { background: #f4efe6; border-color: #e3d8c9; }
 #search-results small { display: block; color: var(--muted); font-size: 12px; }
+.search-result-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.search-result-heading strong { min-width: 0; overflow-wrap: anywhere; }
+.search-result-path { margin: 3px 0 5px; line-height: 1.45; }
+.search-result-snippet { color: #4f4d45 !important; line-height: 1.55; display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.result-status { flex: none; padding: 1px 6px; border: 1px solid var(--rule); border-radius: 4px; background: var(--rail); color: var(--muted); font-size: 11px; font-weight: 600; }
+.result-match { display: block; margin-top: 5px; color: var(--sage-ink); font-size: 11px; }
+#search-results mark { padding: 0 1px; border-radius: 2px; background: #f2d8bd; color: inherit; }
+.search-quick { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 18px; }
+.query-chip, .quiet-action, .more-results { min-height: 31px; padding: 4px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--card); color: var(--ink); font-size: 13px; }
+.query-chip:hover, .quiet-action:hover, .more-results:hover { border-color: var(--accent); color: var(--accent); }
+.search-shortcuts { border-top: 1px solid var(--rule); padding-top: 11px; }
+.shortcut-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.shortcut-list a { display: flex !important; align-items: center; min-height: 40px; }
+.shortcut-list a::after { content: "→"; margin-left: auto; color: var(--muted); }
+.search-correction { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 4px 10px; padding: 7px 9px; border-left: 2px solid var(--sage-ink); background: #edf0e6; color: var(--sage-ink); font-size: 13px; }
+.inline-link { padding: 0; border: 0; background: transparent; color: currentColor; font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.search-empty-title { margin: 4px 4px 5px; font-size: 16px; font-weight: 700; }
+.search-empty-copy, .search-hint { margin: 0 4px 12px; color: var(--muted); font-size: 13px; }
+.search-hint { margin-top: 12px; }
+.partial-result-hint { margin: 0 4px 9px; padding: 8px 10px; border-left: 2px solid #a5775f; background: #f5eee4; color: var(--muted); font-size: 13px; }
+.result-section-label { padding: 10px 4px 2px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.more-results { display: block; width: 100%; margin-top: 8px; }
 
 @media (max-width: 1080px) {
   :root { --rail-size: 226px; }
@@ -298,6 +324,12 @@ dialog::backdrop { background: #29282069; }
   .tree-toggle { flex-basis: 35px; min-height: 34px; }
   .flow ol { display: grid; grid-template-columns: repeat(2, 1fr); }
   .flow li:nth-child(even)::after { display: none; }
+  dialog { width: calc(100% - 16px); max-height: calc(100vh - 28px); margin-top: 14px; }
+  .dialog-heading { padding: 14px 14px 0; }
+  .search-field { margin: 11px 14px; }
+  #search-results { padding: 0 9px 13px; }
+  .shortcut-list { grid-template-columns: minmax(0, 1fr); }
+  .search-result-snippet { -webkit-line-clamp: 4; }
 }
 
 /* 第四章小节由面包屑识别，导读由本章小节列表识别。 */

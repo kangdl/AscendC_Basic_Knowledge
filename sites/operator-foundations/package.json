@@ -1,6 +1,14 @@
 {
   "name": "operator-foundations",
   "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node verify-build.mjs",
+    "evaluate": "node tests/evaluate-search.mjs",
+    "test": "node --test --test-concurrency=1 tests/search.test.mjs tests/search-regression.test.mjs",
+    "test:e2e": "node tests/e2e.mjs"
+  },
   "devDependencies": {
     "katex": "0.19.1",
     "mermaid": "12.3.0",

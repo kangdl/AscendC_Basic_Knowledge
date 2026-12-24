@@ -1,0 +1,20 @@
+✖ U01 distinguishes unavailable hardware from absence of errors (26.3857ms)
+✖ U02 fills the complete group even if several hits share a reading page (35.532ms)
+✖ U03 binds the requested memory level to its model column, including unknown values (10.8834ms)
+✖ U05 long identifiers stay searchable through the 20th character (25.994ms)
+✖ U06 API spelling case cannot change ranking, snippet or landing evidence (32.6268ms)
+✖ U08 exposes every applied spelling change and restores all originals (10.6553ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 0
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 314.8629
+
+✖ failing tests:
+
+test at tests\search-regression.test.mjs:277:1
+✖ U01 distinguishes unavailable hardware from absence of errors (26.3857ms)
+  AssertionError [ERR_ASSERTION]: 无需NPU

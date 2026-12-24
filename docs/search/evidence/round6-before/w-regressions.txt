@@ -1,0 +1,99 @@
+✖ W01 capacity answers require local evidence for each memory family, with or without a model (15.2715ms)
+✖ W01 adding a memory alias needs no code change and cannot promote incidental figures (3.2898ms)
+✖ W02 an API with a concept favors an explanation that demonstrates both (5.5625ms)
+✖ W02 spelling corrections and original terms favor the topic heading over repeated mentions (3.2171ms)
+✔ W03 text, comparison tables and source links agree on SSBuffer capacity and transfer roles (1.7649ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 1
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 205.3841
+
+✖ failing tests:
+
+test at tests\search-regression.test.mjs:974:1
+✖ W01 capacity answers require local evidence for each memory family, with or without a model (15.2715ms)
+  AssertionError [ERR_ASSERTION]: A5 的 SSBuffer 有多大
+      at TestContext.<anonymous> (file:///D:/codes/AscendC_Basic_Knowledge/sites/operator-foundations/tests/search-regression.test.mjs:979:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '达芬奇 Buffer 金字塔（L1/L0A/L0B/L0C/UB/SSBuffer，A2/A3/A5 三代对照）与 Roofline：脊点 A2≈221、A5DT fp16≈122、FP8≈243、MXFP4≈487；…',
+    expected: /SSBuffer.*\b3\s*KB/i,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests\search-regression.test.mjs:995:1
+✖ W01 adding a memory alias needs no code change and cannot promote incidental figures (3.2898ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+  + Set(7) {
+  +   '',
+  - Set(3) {
+      'A5 ScratchRAM 容量为 12 KB',
+  -   'A5 ScratchRAM 容量未公布',
+      'A5 ScratchRAM 容量未披露',
+  +   'A5 ScratchRAM 对齐要求 4 KB',
+  +   'A5 ScratchRAM 带宽为 64 GB/s',
+  +   'A5 ScratchRAM 访问延迟未公开',
+  +   'A5 ScratchRAM 通过 UB 传递 256 KB'
+    }
+
+      at TestContext.<anonymous> (file:///D:/codes/AscendC_Basic_Knowledge/sites/operator-foundations/tests/search-regression.test.mjs:1005:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: Set(7) { 'A5 ScratchRAM 容量未披露', 'A5 ScratchRAM 容量为 12 KB', 'A5 ScratchRAM 访问延迟未公开', 'A5 ScratchRAM 对齐要求 4 KB', 'A5 ScratchRAM 带宽为 64 GB/s', 'A5 ScratchRAM 通过 UB 传递 256 KB', '' },
+    expected: Set(3) { 'A5 ScratchRAM 容量未公布', 'A5 ScratchRAM 容量未披露', 'A5 ScratchRAM 容量为 12 KB' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at tests\search-regression.test.mjs:1009:1
+✖ W02 an API with a concept favors an explanation that demonstrates both (5.5625ms)
+  AssertionError [ERR_ASSERTION]: tl.load mask
+      at TestContext.<anonymous> (file:///D:/codes/AscendC_Basic_Knowledge/sites/operator-foundations/tests/search-regression.test.mjs:1012:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '3.4.5 教程 05：层归一化',
+    expected: /掩码/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests\search-regression.test.mjs:1025:1
+✖ W02 spelling corrections and original terms favor the topic heading over repeated mentions (3.2171ms)
+  AssertionError [ERR_ASSERTION]: softmx
+      at TestContext.<anonymous> (file:///D:/codes/AscendC_Basic_Knowledge/sites/operator-foundations/tests/search-regression.test.mjs:1027:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '7.5.2 两遍扫描与在线累积：从 safe softmax 到 Online Softmax',
+    expected: /^\d+(?:\.\d+)*\s+softmax\b/i,
+    operator: 'match',
+    diff: 'simple'
+  }

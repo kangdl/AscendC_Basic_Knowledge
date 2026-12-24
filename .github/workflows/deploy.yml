@@ -43,6 +43,9 @@ jobs:
         run: |
           node verify-build.mjs
           node --input-type=module --check < dist/app.js
+          node --input-type=module --check < dist/search.js
+          node --test --test-concurrency=1 tests/search.test.mjs tests/search-regression.test.mjs
+          node tests/e2e.mjs
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:

@@ -1,0 +1,705 @@
+{
+  "algorithm": "pre-search.js substring AND",
+  "capturedAtCommit": "cdc5a87a376659ec7a5a9b53ebac47e1a627ecd4",
+  "corpus": {
+    "chapters": 10,
+    "sections": 363,
+    "records": 373,
+    "searchTextCharacters": 345758
+  },
+  "metrics": {
+    "queries": 32,
+    "top3Passed": 12,
+    "kPassed": 11,
+    "k1Passed": 3,
+    "k1Total": 6,
+    "mrrAt3": 0.33854166666666663,
+    "groups": {
+      "导航": {
+        "queries": 8,
+        "top3Passed": 5,
+        "kPassed": 4,
+        "mrrAt3": 0.47916666666666663
+      },
+      "术语": {
+        "queries": 8,
+        "top3Passed": 2,
+        "kPassed": 2,
+        "mrrAt3": 0.25
+      },
+      "问法": {
+        "queries": 8,
+        "top3Passed": 0,
+        "kPassed": 0,
+        "mrrAt3": 0
+      },
+      "代码与容错": {
+        "queries": 8,
+        "top3Passed": 5,
+        "kPassed": 5,
+        "mrrAt3": 0.625
+      }
+    }
+  },
+  "results": [
+    {
+      "group": "导航",
+      "query": "2.5",
+      "expected": [
+        "#transformer/s-2.5"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#models/s-1.2.5",
+          "title": "1.2.5 实例：2-2-1 网络的一次完整训练"
+        },
+        {
+          "hash": "#transformer/s-2.2.5",
+          "title": "2.2.5 参考实现（PyTorch，单头）"
+        },
+        {
+          "hash": "#transformer/s-2.5",
+          "title": "2.5 前向实现演进：FlashAttention"
+        }
+      ],
+      "firstRelevantRank": 3,
+      "top3Passed": true,
+      "kPassed": false,
+      "mrrAt3": 0.3333333333333333
+    },
+    {
+      "group": "导航",
+      "query": "２．５．４",
+      "expected": [
+        "#transformer/s-2.5.4"
+      ],
+      "k": 1,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "导航",
+      "query": "9.2.2.3",
+      "expected": [
+        "#tools/s-9.2.2.3"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#tools/s-9.2.2.3",
+          "title": "9.2.2.3 仿真器性能采集（CPU 仿真）"
+        },
+        {
+          "hash": "#tools/s-9.2.2.1",
+          "title": "9.2.2.1 准备被采集程序（caller）"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "导航",
+      "query": "数学 2.1",
+      "expected": [
+        "#math/s-2.1"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.10.5",
+          "title": "2.10.5 两套数学等价的形态"
+        },
+        {
+          "hash": "#transformer/s-2.1.5",
+          "title": "2.1.5 本章路线图"
+        },
+        {
+          "hash": "#transformer/s-2.5.4",
+          "title": "2.5.4 Online Softmax：边读块边修正，数学上精确"
+        }
+      ],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "导航",
+      "query": "Tiling",
+      "expected": [
+        "#tiling",
+        "#tiling/s-7.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.5.3",
+          "title": "2.5.3 分块（Tiling）：把 N×N 切成用完即丢的小块"
+        },
+        {
+          "hash": "#ascendc/s-4.10.1",
+          "title": "4.10.1 沿着 37 项追一次 Host tiling"
+        },
+        {
+          "hash": "#architecture/s-5.7.2",
+          "title": "5.7.2 容量约束：UB/L1/L0 决定 Tiling 上限"
+        }
+      ],
+      "firstRelevantRank": 4,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "导航",
+      "query": "msOpProf",
+      "expected": [
+        "#tools/s-9.2"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#tools/s-9.2",
+          "title": "9.2 msOpProf：算子性能采集"
+        },
+        {
+          "hash": "#tools",
+          "title": "AscendC 开发调测常用工具"
+        },
+        {
+          "hash": "#tools/s-9.2.1",
+          "title": "9.2.1 工具简介"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "导航",
+      "query": "msOpGen",
+      "expected": [
+        "#tools/s-9.1"
+      ],
+      "k": 1,
+      "top3": [
+        {
+          "hash": "#tools/s-9.1",
+          "title": "9.1 msOpGen：算子工程生成、编译部署与功能验证"
+        },
+        {
+          "hash": "#tools",
+          "title": "AscendC 开发调测常用工具"
+        },
+        {
+          "hash": "#tools/s-9.1.1",
+          "title": "9.1.1 工具简介"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "导航",
+      "query": "注意力机制",
+      "expected": [
+        "#transformer/s-2.1.2",
+        "#transformer/s-2.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#models/s-1.3.4",
+          "title": "1.3.4 硬件、算子、学习框架的关系"
+        },
+        {
+          "hash": "#transformer/s-2.1.2",
+          "title": "2.1.2 注意力的核心思想：按内容检索的加权平均"
+        }
+      ],
+      "firstRelevantRank": 2,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 0.5
+    },
+    {
+      "group": "术语",
+      "query": "UB",
+      "expected": [
+        "#ascendc/s-4.2.1",
+        "#transformer/s-2.5.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.4",
+          "title": "4.4 谁能复用这块 UB"
+        },
+        {
+          "hash": "#ascendc/s-4.8.1",
+          "title": "4.8.1 第一笔账，每核有几轮，UB 还有多少"
+        },
+        {
+          "hash": "#architecture/s-5.3.2",
+          "title": "5.3.2 Cube 核：16×16 分形矩阵乘与数据排布"
+        }
+      ],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "术语",
+      "query": "统一缓冲区",
+      "expected": [
+        "#ascendc/s-4.2.1",
+        "#transformer/s-2.5.2"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "术语",
+      "query": "unified buffer",
+      "expected": [
+        "#ascendc/s-4.2.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.2.1",
+          "title": "4.2.1 沿着一对读数分清两层搬运"
+        },
+        {
+          "hash": "#architecture/s-5.3.4",
+          "title": "5.3.4 对齐与搬运约束"
+        },
+        {
+          "hash": "#architecture/s-5.9",
+          "title": "5.9 本章小结"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "术语",
+      "query": "double buffer",
+      "expected": [
+        "#ascendc/s-4.4.2",
+        "#ascendc/s-4.8"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.4.2",
+          "title": "4.4.2 深度为一为什么还能双缓冲"
+        },
+        {
+          "hash": "#ascendc/s-4.6.5",
+          "title": "4.6.5 给同一个入口配一段 Host 启动代码"
+        },
+        {
+          "hash": "#architecture/s-5.7.2",
+          "title": "5.7.2 容量约束：UB/L1/L0 决定 Tiling 上限"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "术语",
+      "query": "向量核",
+      "expected": [
+        "#architecture/s-5.3.3",
+        "#ascendc/s-4.3",
+        "#architecture/s-5.1.1"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "术语",
+      "query": "量化 零点",
+      "expected": [
+        "#quantization/s-6.3.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#quantization/s-6.3.3",
+          "title": "6.3.3 校准：scale 到底怎么定"
+        }
+      ],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "术语",
+      "query": "A2 UB 大小",
+      "expected": [
+        "#architecture/s-5.3.3",
+        "#architecture/s-5.6.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#architecture/s-5.4.2",
+          "title": "5.4.2 A3 与 A2 的同与异：微架构不变，规格改变"
+        },
+        {
+          "hash": "#architecture/s-5.5.3",
+          "title": "5.5.3 Cube 核升级：原生低精度与 MX 数据搬运"
+        },
+        {
+          "hash": "#architecture/s-5.7.2",
+          "title": "5.7.2 容量约束：UB/L1/L0 决定 Tiling 上限"
+        }
+      ],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "术语",
+      "query": "A5 UB",
+      "expected": [
+        "#architecture/s-5.5.5",
+        "#architecture/s-5.6.1"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.9.5",
+          "title": "4.9.5 A5 上的 SIMT Gather 要检查哪两条边界"
+        },
+        {
+          "hash": "#architecture/s-5.3.3",
+          "title": "5.3.3 Vector 核与 UB：192KB 的 bank 世界"
+        },
+        {
+          "hash": "#architecture/s-5.5.3",
+          "title": "5.5.3 Cube 核升级：原生低精度与 MX 数据搬运"
+        }
+      ],
+      "firstRelevantRank": 4,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "问法",
+      "query": "A5的UB有多大",
+      "expected": [
+        "#architecture/s-5.5.5",
+        "#architecture/s-5.6.1"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "问法",
+      "query": "UB 大小 怎么查",
+      "expected": [
+        "#architecture/s-5.7.2"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "问法",
+      "query": "TQue深度为1为什么还能双缓冲",
+      "expected": [
+        "#ascendc/s-4.4.2"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "问法",
+      "query": "双缓冲有必要吗",
+      "expected": [
+        "#ascendc/s-4.8",
+        "#ascendc/s-4.8.1",
+        "#ascendc/s-4.8.2"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "问法",
+      "query": "尾块怎么处理",
+      "expected": [
+        "#tiling/s-7.3.3",
+        "#ascendc/s-4.5.2",
+        "#tiling/s-7.4.6"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "问法",
+      "query": "没有NPU怎么做性能采集",
+      "expected": [
+        "#tools/s-9.2.2.3"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "问法",
+      "query": "Softmax为什么要减最大值",
+      "expected": [
+        "#transformer/s-2.2.4"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "问法",
+      "query": "怎么创建算子工程",
+      "expected": [
+        "#tools/s-9.1.3",
+        "#tools/s-9.1.3.2"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "代码与容错",
+      "query": "__NPU_ARCH__",
+      "expected": [
+        "#architecture/s-5.2.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#architecture/s-5.2.2",
+          "title": "5.2.2 __NPU_ARCH__ 与 soc_version：代码眼中的硬件"
+        },
+        {
+          "hash": "#architecture/s-5.2.1",
+          "title": "5.2.1 Atlas 产品系列与芯片的对应关系"
+        },
+        {
+          "hash": "#architecture/s-5.4.2",
+          "title": "5.4.2 A3 与 A2 的同与异：微架构不变，规格改变"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "代码与容错",
+      "query": "AscendC::DataCopyPad",
+      "expected": [
+        "#ascendc/s-4.5.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#ascendc/s-4.5.2",
+          "title": "4.5.2 外部只给 N 项，怎样双向搬运"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "代码与容错",
+      "query": "tl.load mask",
+      "expected": [
+        "#triton/s-3.3.4"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#triton/s-3.3.4",
+          "title": "3.3.4 掩码与越界保护"
+        },
+        {
+          "hash": "#triton/s-3.3.6",
+          "title": "3.3.6 tl.dot 与累加器"
+        },
+        {
+          "hash": "#triton/s-3.4.1",
+          "title": "3.4.1 教程 01：向量加法"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "代码与容错",
+      "query": "GetCoreMemSize",
+      "expected": [
+        "#architecture/s-5.7.2"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#architecture/s-5.2.2",
+          "title": "5.2.2 __NPU_ARCH__ 与 soc_version：代码眼中的硬件"
+        },
+        {
+          "hash": "#architecture/s-5.3.1",
+          "title": "5.3.1 整芯片规格：算力、内存与互联"
+        },
+        {
+          "hash": "#architecture/s-5.3.4",
+          "title": "5.3.4 对齐与搬运约束"
+        }
+      ],
+      "firstRelevantRank": 4,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "代码与容错",
+      "query": "softmax 数值稳定",
+      "expected": [
+        "#transformer/s-2.2.4"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.2.4",
+          "title": "2.2.4 softmax 的数值稳定性：减 rowmax"
+        },
+        {
+          "hash": "#triton/s-3.4.2",
+          "title": "3.4.2 教程 02：融合 Softmax"
+        },
+        {
+          "hash": "#triton/s-3.11.3",
+          "title": "3.11.3 计算与数据操作"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "代码与容错",
+      "query": "softmx 数值稳定",
+      "expected": [
+        "#transformer/s-2.2.4"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    },
+    {
+      "group": "代码与容错",
+      "query": "til",
+      "expected": [
+        "#tiling",
+        "#tiling/s-7.1",
+        "#transformer/s-2.5.3"
+      ],
+      "k": 3,
+      "top3": [
+        {
+          "hash": "#transformer/s-2.5.3",
+          "title": "2.5.3 分块（Tiling）：把 N×N 切成用完即丢的小块"
+        },
+        {
+          "hash": "#ascendc/s-4.10.1",
+          "title": "4.10.1 沿着 37 项追一次 Host tiling"
+        },
+        {
+          "hash": "#architecture/s-5.7.2",
+          "title": "5.7.2 容量约束：UB/L1/L0 决定 Tiling 上限"
+        }
+      ],
+      "firstRelevantRank": 1,
+      "top3Passed": true,
+      "kPassed": true,
+      "mrrAt3": 1
+    },
+    {
+      "group": "代码与容错",
+      "query": "softmx",
+      "expected": [
+        "#transformer/s-2.2.4",
+        "#transformer/s-2.5.4",
+        "#triton/s-3.4.2",
+        "#tiling/s-7.5"
+      ],
+      "k": 3,
+      "top3": [],
+      "firstRelevantRank": null,
+      "top3Passed": false,
+      "kPassed": false,
+      "mrrAt3": 0
+    }
+  ]
+}

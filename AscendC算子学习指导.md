@@ -6069,7 +6069,11 @@ UB_ADDR[18:0] = { BANK_DEPTH[8:0], BANK[0], BG[2:0], BANK_WIDTH[4:0] }
 
 因此 A2 的「加一行、步长 +1」在 A5 必须按新结构重推。官方另给三类优化：**读地址重叠由硬件合并为一读**、**把离散数据散到不同 subbank**、**逐列访问改逐行**。
 
-**新增 SSBuffer**（迁移指南）：3510 新增 SSBuffer 核内存储单元，支持 AIC 核与 AIV 核通过 Scalar 访问，为 CV 融合提供另一条共享通道（官方未公布容量，不写死，以实测为准）。
+**A5（Ascend 950PR / 950DT 对应的 3510 架构）的 SSBuffer 总容量为 3 KB**。同一 AI Core 内，1 个 AIC 和 2 个 AIV 在 MIX 1:2 模式下共享这 3 KB。非 MIX 模式下，AIC、AIV0、AIV1 各自独占 1 KB。
+
+在 A5 上，SSBuffer 读写须按 32 字节对齐。三个核可以通过 Scalar 单元交换地址、长度和控制消息。矩阵结果块从 L0C 搬到 UB 时走 Fixpipe 数据通路。规划 tile 时，不能把 SSBuffer 计入 UB 的可用空间。
+
+参见 [Ascend C 编程指南中的 SSBuffer 核间通信](https://asc.gitcode.com/guide/programming_guide/advanced_programming/inter_core_communication/ssbuffer_inter_core_memory_feature.html)、[CANN 9.1 GetSsbufBaseAddr 接口约束](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910/API/ascendcopapi/docs/en/api/SIMD-API/basic_api/tool_interface/system_resources_and_variables/GetSsbufBaseAddr.md)和 [3510 新增数据通路](https://asc.gitcode.com/guide/cross_gen_migration_guide/instructions_for_new_features/3510_new_features.html)。
 
 **L0C 同步扩容**（官方 L0C 内存结构文档）：3510 为 256 KB = 16 bank × 16 KB、256 行 × 64 B（2201 为 128 KB = 16 × 8 KB、128 行）；一个 16×16 结果分形占 1024 B，UnitFlag 以 512 B 块管理读写状态，搬出起始地址按 64 B 对齐。更大 L0C 直接支撑 FlashAttention 的更大 tile 与跨块累加。
 
@@ -7195,7 +7199,7 @@ $$
 | 矩阵累加器 | **L0C**（A2 128 KB / A5 256 KB） | 寄存器中的累加器 |
 | Cube 输入缓存 | L1 Buffer（512 KB） | — |
 | Vector 工作区 | **UB**（A2 192 KB / A5 256 KB） | Shared Memory（每 SM 约 164 KB 可用） |
-| Cube-Vector 直通道 | SSBuffer（A5，256 KB） | —（SMEM 内交换） |
+| Cube 与 Vector 间的标量通信 | A5 SSBuffer 总容量 3 KB（MIX 1:2 共享，非 MIX 每核 1 KB） | —（SMEM 内交换） |
 | 全片共享中间缓存 | L2（A2 192 MB / A5 128 MB） | L2 Cache |
 | 仓库 | HBM | HBM |
 
@@ -7230,7 +7234,7 @@ flowchart LR
 | L0A / L0B | Cube 左/右操作数 | 64 KB / 64 KB | 同左 | 64 KB / 64 KB |
 | L0C | Cube 累加/中间结果 | 128 KB | 128 KB | **256 KB** |
 | UB（每 Vector 核） | Vector 工作区 | 192 KB | 192 KB | **256 KB**（可用 248 KB） |
-| SSBuffer | Cube-Vector 直通道 | — | — | **256 KB** |
+| SSBuffer | 核间标量通信 | — | — | **3 KB**（MIX 1:2 共享，非 MIX 每核 1 KB） |
 | L2（整芯片共享） | 跨核复用 | 192 MB（B4 裁到 96 MB） | 未公开 | 128 MB 统一访问 |
 | HBM | 仓库 | 64 GB @ 1.6 TB/s | 128 GB @ 3.2 TB/s | PR 128 GB @ 1.6 / DT 144 GB @ **4 TB/s** |
 
@@ -7247,7 +7251,7 @@ flowchart TB
     L1 --- L2
     UB --- L2
     L2 --- H
-    L0 -. "A5：SSBuffer 直通道 / L0C 随路量化" .-> UB
+    L0 -. "A5：Fixpipe 搬运 L0C 到 UB" .-> UB
 ```
 
 *图7.2.1-1 达芬奇 Buffer 金字塔：Tiling 的目标是让数据尽量住在上层，少跑 HBM 那条长路*
@@ -7722,7 +7726,7 @@ flowchart LR
 
 *图7.6.2-1 FlashAttention v2 单个核的数据流：Q 块常驻、KV 块流水、三状态在线累积*
 
-**昇腾的架构红利在这里兑现**：A2/A3 的一个 AI Core 内 Cube 与 Vector 混居，矩阵乘与 softmax 在同一核内交替；**A5 的分离架构（1 AIC + 2 AIV）让 Cube 专算 $QK^\top$/$PV$、Vector 专算 softmax/rescale，SSBuffer 直通道传递中间块**——两类指令流水独立推进，融合算子的重叠度更高。这是"硬件架构演进直接改写 Tiling 策略"的活例子。
+**A5 上的分工**。在 1 个 AIC 和 2 个 AIV 配合的 MIX 任务中，Cube 计算 $QK^\top$ 和 $PV$，Vector 负责 softmax 和 rescale。矩阵乘的中间块可通过 Fixpipe 从 L0C 搬到 UB。各核可用 SSBuffer 交换块地址、有效长度等少量信息，配合核间同步来安排下一块计算。
 
 **为什么外层是 Q 而不是 KV（v1→v2 的关键改动）**：外层 Q 意味着每个核**独占**一个输出块，核间零同步，且 Q 块维也能并行——并行度约束直接受益。这又是 7.4.2 "输出块常驻"思想的复现：**让写回最少的那个张量当外层**。
 
@@ -7970,7 +7974,7 @@ flowchart TB
 
 1. **逐元素链融合**：`add → mul → gelu` 合成一个 kernel，流量从"每算子一读一写"压到"一读一写"——对 AI≈0.08 的算子，这是数量级的提升；
 2. **归约融合**：7.5 的融合 Softmax、LayerNorm 已是典范——统计量与变换共享同一次读入；
-3. **GEMM epilogue 融合**：bias 加、激活、量化直接挂在写回前。**A5 把这条路修进了硬件**：`Fixpipe` 随路量化（FP32/INT32 → BF16/FP16/FP8/INT8）+ NZ→ND 转换在 L0C→UB 通路上完成；Cube 与 Vector 之间还有 SSBuffer 直通道，矩阵乘与后处理两类流水独立重叠——分离架构的融合红利。
+3. **GEMM epilogue 融合**。bias 加、激活和量化可放在写回前。A5 的 `Fixpipe` 可把矩阵结果从 L0C 搬到 UB，配合后续向量计算。MIX 1:2 模式下，Cube 与 Vector 还可以通过 SSBuffer 交换控制消息，使矩阵乘与后处理流水重叠。
 
 **融合不一定更快**，三个反例要警惕：① 融合后 UB/寄存器压力超限 → 双缓冲被砍；② 融合迫使重算（如反向重算前向）→ FLOPs 上升；③ 拆开了本可调用的高度优化库 kernel（如 ops-transformer / cuBLAS）→ 单算子效率下降。**判断标准仍是账本：融合省下的 Bytes × 1/BW，是否大于新增的计算与容量代价。**
 

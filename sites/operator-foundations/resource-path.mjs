@@ -2,6 +2,7 @@ export const siteFiles = new Map([
   ['index.html', 'text/html'],
   ['styles.css', 'text/css'],
   ['app.js', 'text/javascript'],
+  ['search.js', 'text/javascript'],
   ['content.json', 'application/json'],
   ['manifest.json', 'application/json'],
 ]);

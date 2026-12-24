@@ -1,0 +1,60 @@
+{
+  "browser": "Chromium 159.0.8154.6",
+  "baseUrl": "http://127.0.0.1:8791/AscendC_Basic_Knowledge/",
+  "viewports": {
+    "desktop": {
+      "width": 1365,
+      "height": 900
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "deviceScaleFactor": 2,
+      "emulated": true
+    }
+  },
+  "assertions": {
+    "r01FullResultsExpanded": "passed",
+    "r01StableExpansionOrder": "passed",
+    "r02NumericAndModelQueries": "passed",
+    "r03DevicePolarityAndApiConstraints": "passed",
+    "r04HeadingAndParagraphLanding": "passed",
+    "r05CorrectionAndOriginalRestore": "passed",
+    "r06ContinuousPrefixHighlight": "passed",
+    "r07SpecificTopicBeatsRecommendation": "passed",
+    "r08ShortcutClosesDialog": "passed",
+    "r10IntentAwareSnippet": "passed",
+    "ubShortIdentifier": "passed",
+    "cubeFalseMatch": "passed",
+    "modelAndNegation": "passed",
+    "duplicateNumber": "passed",
+    "fullWidthNormalization": "passed",
+    "unknownQuery": "passed",
+    "safeHighlight": "passed",
+    "inputMethodEnterGuard": "passed",
+    "keyboardNavigation": "passed",
+    "sameHashRescroll": "passed",
+    "fifthLevelAnchor": "passed",
+    "offlineSearch": "passed",
+    "queryNetworkRequests": 0
+  },
+  "inputToPaintMilliseconds": {
+    "samples": 10,
+    "p50": 33.5,
+    "p95": 33.79999999701977,
+    "max": 33.79999999701977
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "mobileErrors": [],
+  "screenshots": [
+    "docs/search/screenshots/desktop-ub-results.png",
+    "docs/search/screenshots/desktop-prefix-results.png",
+    "docs/search/screenshots/desktop-expanded-results.png",
+    "docs/search/screenshots/desktop-five-level-anchor.png",
+    "docs/search/screenshots/desktop-offline-results.png",
+    "docs/search/screenshots/mobile-results.png",
+    "docs/search/screenshots/mobile-zero-results.png"
+  ],
+  "limitation": "390×844 为 Chromium 设备模拟，不等同于真机触控与系统输入法测试。"
+}

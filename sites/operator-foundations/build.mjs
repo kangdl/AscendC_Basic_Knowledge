@@ -6,6 +6,13 @@ import katex from 'katex';
 import { createHighlighter } from 'shiki';
 import { resourceType } from './resource-path.mjs';
 import { diagramExtension, narrowSource, renderDiagrams } from './render-diagrams.mjs';
+import {
+  applyContentStatus,
+  formatTableRow,
+  validateCorpusIntegrity,
+  validatePageStructure,
+  validateSearchTerms,
+} from './search-validation.mjs';
 import { verifyBuild } from './verify-build.mjs';
 
 const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
@@ -60,9 +67,8 @@ for (const line of source.slice(volume.index).split(/\r?\n/).slice(1)) {
     (section ?? current).lines.push(line);
   }
 }
-if (fenced || pages.length !== 10 || headings.some(({ id }) => id === 's-undefined')) {
-  throw new Error('第二卷目录与预期结构不符');
-}
+if (fenced) throw new Error('第二卷目录包含未闭合代码块');
+validatePageStructure(pages);
 
 const escape = (value) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -136,6 +142,102 @@ function table(rows) {
       '>' + inline(cell) + '</' + tag + '>').join('') + '</tr>';
   return '<div class="table-scroll" tabindex="0"><table><thead>' + cells(rows[0], 'th') +
     '</thead><tbody>' + rows.slice(2).map((row) => cells(row, 'td')).join('') + '</tbody></table></div>';
+}
+
+function plainInline(line) {
+  const protectedParts = [];
+  const protect = (value, replacement) => {
+    const token = '\uE000' + protectedParts.length + '\uE001';
+    protectedParts.push(value);
+    return token;
+  };
+  let value = String(line)
+    .replace(/`([^`]+)`/g, (_, code) => protect(code, code))
+    .replace(/\$([^$\r\n]+)\$/g, (_, tex) => protect(texPlain(tex), tex));
+  value = value
+    .replace(/<a\s+id="[^"]+"><\/a>/gi, '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/!\[([^\]]*)\]\((?:<[^>]+>|[^\s()]+)(?:[ \t]+"([^"]*)")?\)/g,
+      (_, alt, title) => [alt, title].filter(Boolean).join(' '))
+    .replace(/\*\*([\s\S]+?)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^\s*(?:>\s?|[-*]\s+|\d+\.\s+)/, '')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return value.replace(/\uE000(\d+)\uE001/g, (_, index) => protectedParts[Number(index)]).trim();
+}
+
+function readableSegments(lines) {
+  let output = '';
+  const segments = [];
+  const add = (kind, value, metadata = {}) => {
+    const text = String(value ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    if (!text) return;
+    if (output) output += '\n\n';
+    const start = output.length;
+    output += text;
+    segments.push({ kind, start, end: output.length, ...metadata });
+  };
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index++];
+    const kind = blockKind(line);
+    if (kind === 'blank' || kind === 'rule') continue;
+    if (kind === 'code') {
+      const code = [];
+      while (index < lines.length && !/^```/.test(lines[index])) code.push(lines[index++]);
+      if (index < lines.length) index++;
+      const language = line.slice(3).trim().toLowerCase();
+      if (language === 'mermaid') {
+        let next = index;
+        while (next < lines.length && !lines[next].trim()) next++;
+        const caption = lines[next]?.match(/^\s*\*(图[^*]+)\*\s*$/)?.[1];
+        if (caption) index = next + 1;
+        add('figure', caption ?? '');
+      } else {
+        add('code', code.join('\n'));
+      }
+      continue;
+    }
+    if (kind === 'math') {
+      const formula = [];
+      while (index < lines.length && blockKind(lines[index]) !== 'math') formula.push(lines[index++]);
+      if (index < lines.length) index++;
+      add('formula', texPlain(formula.join('\n')));
+      continue;
+    }
+    if (kind === 'resource') {
+      const [, label] = line.match(resourceLine);
+      add('figure', label);
+      continue;
+    }
+    if (kind === 'table') {
+      const rows = [line];
+      while (index < lines.length && blockKind(lines[index]) === 'table') rows.push(lines[index++]);
+      const parsed = rows.map((row) => tableCells(row).map(plainInline));
+      const headers = parsed[0] ?? [];
+      for (const cells of parsed.slice(2)) {
+        add('table', formatTableRow(headers, cells), { table: { headers, cells } });
+      }
+      continue;
+    }
+    if (kind === 'ul' || kind === 'ol') {
+      add('list', plainInline(line));
+      continue;
+    }
+    const group = [line];
+    while (index < lines.length && blockKind(lines[index]) === kind) group.push(lines[index++]);
+    const text = plainInline(group.join(' '));
+    if (!text) continue;
+    if (/^(?:图|表)[^*\s]/.test(text)) add('caption', text);
+    else if (kind === 'quote') add('quote', text);
+    else add('paragraph', text);
+  }
+  return { searchText: output, searchSegments: segments };
 }
 
 function blockKind(line) {
@@ -336,11 +438,14 @@ function readGuides(markdown) {
   });
 }
 
-const guides = readGuides(await readFile(path('./guides.md'), 'utf8'));
+const guidesMarkdown = await readFile(path('./guides.md'), 'utf8');
+const guides = readGuides(guidesMarkdown);
+const searchTerms = JSON.parse(await readFile(path('./search-terms.json'), 'utf8'));
 const book = pages.map(({ title, sections, lines }) => {
+  const chapterSearch = readableSegments(lines);
   const chapters = sections.map(({ lines: body, ...entry }) => ({
     ...entry,
-    searchText: body.join(' ').replace(/\s+/g, ' ').trim(),
+    ...readableSegments(body),
     html: render(body),
   }));
   return {
@@ -350,11 +455,16 @@ const book = pages.map(({ title, sections, lines }) => {
       // 二层节点点击后连续展开三层内容：子节一律内联渲染，不再拆独立阅读页
       isPage: entry.level === 3,
     })),
+    ...chapterSearch,
     html: render(lines),
   };
 });
+applyContentStatus(book);
+validateCorpusIntegrity(source, book, guides, guidesMarkdown);
+
+validateSearchTerms(searchTerms, book, guides);
 const project = await realpath(path('../../'));
-const copies = new Map(['index.html', 'app.js', 'styles.css'].map((file) => [file, path('./src/' + file)]));
+const copies = new Map(['index.html', 'app.js', 'search.js', 'styles.css'].map((file) => [file, path('./src/' + file)]));
 for (const resource of resources) {
   const input = join(project, resource);
   const file = await statIfPresent(input);
@@ -368,7 +478,7 @@ for (const resource of resources) {
 }
 
 const generated = await renderDiagrams(diagrams, stylesheet);
-generated.set('content.json', JSON.stringify({ guides, book }) + '\n');
+generated.set('content.json', JSON.stringify({ guides, book, searchTerms }) + '\n');
 generated.set('manifest.json', JSON.stringify({ files: [...copies.keys(), ...generated.keys(), 'manifest.json'].sort() }, null, 2) + '\n');
 
 const siteDirectory = await realpath(path('./'));

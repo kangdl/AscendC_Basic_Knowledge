@@ -1,0 +1,45 @@
+✔ R01 keeps every valid result and limits diversity only in the initial six (10.9595ms)
+✔ R02 indexes architecture numbers, hardware models, values and standalone intent (19.8888ms)
+✔ S01 consumes complete model and unit spans without partial-token scoring (26.6871ms)
+✔ R03 applies device polarity, model and API constraints before exact grouping (56.9919ms)
+✔ S02 handles short and action-level negation without reversing device intent (96.7577ms)
+✔ U01 distinguishes unavailable hardware from absence of errors (96.3873ms)
+✔ U02 fills the complete group even if several hits share a reading page (68.3743ms)
+✔ U03 binds the requested memory level to its model column, including unknown values (22.615ms)
+✔ U03 follows reordered model columns and excludes neighboring values (14.6951ms)
+✔ U05 long identifiers stay searchable through the 20th character (34.7496ms)
+✔ U06 API spelling case cannot change ranking, snippet or landing evidence (78.098ms)
+✔ U09 reports first hits separately from top-three and per-query k (0.292ms)
+✔ U08 exposes every applied spelling change and restores all originals (4.7995ms)
+✔ R05 corrections do not self-fire and corrected text participates in retrieval (14.2348ms)
+✔ R06 unfinished prefixes stay continuous and use the same matching rule for highlights (24.9432ms)
+✔ S06 CamelCase and dictionary substrings remain available as unfinished prefixes (43.6617ms)
+✔ R07 specific topics and APIs outrank generic recommendations (12.6236ms)
+✔ S07 API and model evidence drives both snippet and landing anchor (10.9204ms)
+✔ R09 validation accepts legal growth while duplicate hashes and conflicts still fail (1.3014ms)
+✔ R10 intent-aware snippets and table headers preserve source associations (17.6624ms)
+✔ R11 target validation uses contentStatus and same-chapter descendants (0.3958ms)
+✔ S08 directory descendants follow per-chapter parent chains (0.2485ms)
+✔ S09 integrity compares the final corpus with an independent source outline (34.8263ms)
+✔ S10 exposes complete and partial result counts with missing core evidence (11.4315ms)
+✔ T02 keeps complete matches as a prefix before partial results in every expansion (11.6082ms)
+✔ T03 model and capacity answers must share one source segment (11.1731ms)
+✔ T05 low-frequency and short code identifiers remain complete while typing (100.5567ms)
+✔ T06 normalized code API is evidence for snippets at every letter case (9.9453ms)
+✔ T10 mixed partial-result sets cannot be summarized by the first result (3.7108ms)
+✔ build corpus preserves the complete guide structure and content states (0.9618ms)
+✔ all acceptance targets exist and the original 32-query contract passes (113.0826ms)
+✔ navigation and identifier protections prevent number and model regressions (9.879ms)
+✔ short identifiers do not match inside unrelated English words (5.1445ms)
+✔ English correction and unfinished prefixes remain limited and explainable (6.3937ms)
+✔ unseen rewrites generalize beyond the fixed acceptance set (19.7798ms)
+✔ highlight mapping preserves original text and supports full-width and angle brackets (0.3912ms)
+✔ pure query calculation stays below the representative mobile budget (996.526ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 37
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2335.6663

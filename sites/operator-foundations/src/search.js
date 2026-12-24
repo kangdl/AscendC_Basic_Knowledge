@@ -769,7 +769,9 @@ function phraseBonus(record, analysis) {
   // later in a title. Use the same terms after spelling correction.
   if (required.length === 1 && !analysis.intents.length &&
       (required[0].id.startsWith('concept:') || required[0].corrected)) {
-    const heading = record.normalized.title.replace(/^\d+(?:\.\d+)*\s+/, '');
+    const heading = record.normalized.title
+      .replace(/^\d+(?:\.\d+)*\s+/, '')
+      .replace(/^[⭐💡]\s*(?:重点|理解)\s*/, '');
     const variant = required[0].corrected?.replacement ?? analysis.normalized;
     if (required[0].variants.includes(variant) && boundaryPattern(variant).exec(heading)?.index === 0) {
       const rest = heading.slice(variant.length).trimStart();

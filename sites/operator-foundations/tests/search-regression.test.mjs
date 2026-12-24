@@ -1070,7 +1070,8 @@ test('W02 an API with a concept favors an explanation that demonstrates both', (
 
 test('W02 spelling corrections and original terms favor the topic heading over repeated mentions', () => {
   for (const q of ['softmx', 'softmax', 'softmaax']) {
-    assert.match(response(q).results[0].title, /^\d+(?:\.\d+)*\s+softmax\b/i, q);
+    assert.match(response(q).results[0].title,
+      /^\d+(?:\.\d+)*\s+(?:[⭐💡]\s*(?:重点|理解)\s*)?softmax\b/i, q);
   }
   const fixture = fixtureContent();
   fixture.searchTerms.aliases.push({ id: 'gradient', terms: ['gradient'] });

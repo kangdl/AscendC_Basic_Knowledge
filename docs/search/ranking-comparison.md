@@ -2,7 +2,7 @@
 
 该文件由 `node tests/evaluate-search.mjs` 生成，排序顺序与界面最终去重展示顺序一致。
 
-当前索引含 10 章、392 节、402 条记录。各记录 text 合计 331927 个字符（UTF-16 计数）。旧版基线的提取规则不同，语料统计另存于 baselineCorpus。
+当前索引含 10 章、392 节、402 条记录。各记录 text 合计 331949 个字符（UTF-16 计数）。旧版基线的提取规则不同，语料统计另存于 baselineCorpus。
 
 - 首条命中从基线 10/32 变为 32/32
 - 未命中首条的查询为 无
@@ -27,9 +27,9 @@
 | 术语 | `double buffer` | `#ascendc/s-4.4.2`<br>`#ascendc/s-4.8` | 1. `#ascendc/s-4.4.2`<br>2. `#ascendc/s-4.6.5`<br>3. `#architecture/s-5.7.2` | 1. `#ascendc/s-4.8`<br>2. `#ascendc/s-4.4.2`<br>3. `#ascendc/s-4.8.1` | 1 | ✓ / ✓ |
 | 术语 | `向量核` | `#architecture/s-5.3.3`<br>`#ascendc/s-4.3`<br>`#architecture/s-5.1.1` | 无 | 1. `#ascendc/s-4.3`<br>2. `#architecture/s-5.3.3`<br>3. `#ascendc/s-4.3.1` | 1 | ✓ / ✓ |
 | 术语 | `量化 零点` | `#quantization/s-6.3.1` | 1. `#quantization/s-6.3.3` | 1. `#quantization/s-6.3.1`<br>2. `#quantization`<br>3. `#quantization/s-6.3.2` | 1 | ✓ / ✓ |
-| 术语 | `A2 UB 大小` | `#architecture/s-5.3.3`<br>`#architecture/s-5.6.1` | 1. `#architecture/s-5.4.2`<br>2. `#architecture/s-5.5.3`<br>3. `#architecture/s-5.7.2` | 1. `#architecture/s-5.3.3`<br>2. `#tiling/s-7.2.1`<br>3. `#architecture/s-5.3.4` | 1 | ✓ / ✓ |
+| 术语 | `A2 UB 大小` | `#architecture/s-5.3.3`<br>`#architecture/s-5.6.1` | 1. `#architecture/s-5.4.2`<br>2. `#architecture/s-5.5.3`<br>3. `#architecture/s-5.7.2` | 1. `#architecture/s-5.3.3`<br>2. `#architecture/s-5.3.4`<br>3. `#tiling/s-7.2.1` | 1 | ✓ / ✓ |
 | 术语 | `A5 UB` | `#architecture/s-5.5.5`<br>`#architecture/s-5.6.1` | 1. `#ascendc/s-4.9.5`<br>2. `#architecture/s-5.3.3`<br>3. `#architecture/s-5.5.3` | 1. `#architecture/s-5.5.5`<br>2. `#tiling/s-7.2.1`<br>3. `#ascendc/s-4.4` | 1 | ✓ / ✓ |
-| 问法 | `A5的UB有多大` | `#architecture/s-5.5.5`<br>`#architecture/s-5.6.1` | 无 | 1. `#architecture/s-5.5.5`<br>2. `#tiling/s-7.2.1`<br>3. `#architecture/s-5.5.7` | 1 | ✓ / ✓ |
+| 问法 | `A5的UB有多大` | `#architecture/s-5.5.5`<br>`#architecture/s-5.6.1` | 无 | 1. `#architecture/s-5.5.5`<br>2. `#tiling/s-7.2.1`<br>3. `#ascendc/s-4.4` | 1 | ✓ / ✓ |
 | 问法 | `UB 大小 怎么查` | `#architecture/s-5.7.2` | 无 | 1. `#architecture/s-5.7.2`<br>2. `#tools/s-9.1.3.3`<br>3. `#tiling/s-7.1.3` | 1 | ✓ / ✓ |
 | 问法 | `TQue深度为1为什么还能双缓冲` | `#ascendc/s-4.4.2` | 无 | 1. `#ascendc/s-4.4.2`<br>2. `#ascendc/s-4.8`<br>3. `#tiling/s-7.9.1` | 1 | ✓ / ✓ |
 | 问法 | `双缓冲有必要吗` | `#ascendc/s-4.8`<br>`#ascendc/s-4.8.1`<br>`#ascendc/s-4.8.2` | 无 | 1. `#ascendc/s-4.8`<br>2. `#ascendc/s-4.4.2`<br>3. `#ascendc/s-4.8.6` | 1 | ✓ / ✓ |

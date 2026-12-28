@@ -10049,7 +10049,7 @@ msopprof_output_sim/OPPROF_<时间戳>_<随机码>/
 
 为什么注意力要转置 K，反向传播要把梯度相乘，Softmax 又要先减去最大值？可以按问题查下面三节。向量分量按书写顺序配对，矩阵的形状写成“行数 × 列数”。对数均取自然对数。
 
-#### 2.1 线性代数：向量、矩阵乘法、转置、范数、特征值
+#### 2.1 线性代数：向量、矩阵乘法、转置、范数、特征值、张量、分量与指标、叉积、正交矩阵、矩阵范数与秩
 
 **从一个词向量到一行打分。** Embedding 表的每一行是一组特征，查表取出一行。把两行特征投影到同一宽度，便能用点积比较。取查询 $q=[1,2]$，两个键为 $k_1=[3,0]$、$k_2=[1,2]$。对应分量相乘再相加，得到 $1\times3+2\times0=3$ 和 $1\times1+2\times2=5$。
 
@@ -10079,7 +10079,96 @@ $$
 
 两个正交方向分别被放大 5 和 3 倍。只留第一个方向时，输入 $[1,-1]^\top$ 的投影为零，原来第二个方向的输出就丢了。这个实对称正定例子的奇异值恰好等于特征值。一般矩形矩阵可从 $A^\top A$ 的特征值开平方得到奇异值，详见选读 2.9。
 
-#### 2.2 微积分与优化：偏导、链式法则、梯度下降、学习率
+**先读清分量：本文把张量的阶定义为轴的个数，每个下标选一个方向。** 这里的“阶”指张量的 order，与矩阵的秩 rank 另行定义。标量只有大小，没有轴，是 0 阶；向量 $x=[x_1,\ldots,x_D]$ 的每个分量用一个下标选方向，是 1 阶；矩阵 $A$ 的元素写成 $A_{ij}$，行、列两个下标各选一个方向，是 2 阶。再多一根轴就多一个下标。四轴张量 $X$ 的每个分量记作 $X_{b,s,h,d}$，四个位置依次对应批次、序列位置、头和特征通道。
+
+**换一个下标，就是换一个分量。** 设四轴张量的形状为 $[2,3,4,5]$，它一共有 $2\times3\times4\times5=120$ 个分量。数学下标从 1 起，$b\in\{1,2\}$、$s\in\{1,2,3\}$、$h\in\{1,2,3,4\}$、$d\in\{1,2,3,4,5\}$；$X_{2,3,4,5}$ 是最后一个批次、最后一个位置、最后一个头、最后一个通道里的数。在采用 0 起始多维索引的数组 API 中，同一个逻辑分量可写作 `X[1,2,3,4]`，四个下标分别减 1；这只是逻辑下标写法，不代表所有 Ascend C 存储都提供这种多维访问形式。
+
+**阶等于轴的个数；换轴不改变阶，单纯扩展已有轴的长度也不改变阶。** 整数索引删去一个轴时阶减一，范围切片通常保留轴，广播可能给参与广播的低阶操作数补上前导的长度为 $1$ 的轴；换轴、索引、切片、广播怎样改变阶和形状，逐例见第二卷 1.4、2.3，地址偏移另见第二卷 3.3.3 与 7.7。本附录把张量理解为实数按轴排成的多维数组；矩阵的秩是另一回事，下面讲范数时再区分。
+
+**指标式里，重复两次的下标负责求和，叫哑指标。** 回到附录 2.1 开头的 $q=[1,2]$ 与键矩阵 $K$，第一行分量是 $K_{11}=3,K_{12}=0$。记分数矩阵 $S=qK^\top$，则
+
+$$
+S_{11}=\sum_{d=1}^{2}q_dK_{1d}=q_1K_{11}+q_2K_{12}=1\times3+2\times0=3.
+$$
+
+这里 $d$ 在乘积中出现两次，遍取 $1,2$ 求和，是哑指标（求和指标）；爱因斯坦求和约定省略和号，写成 $S_{11}=q_dK_{1d}$，结果仍是 3。一般点积同理：$a\cdot b=\sum_{d=1}^{D}a_db_d=a_db_d$。同一项里每个哑指标恰好出现两次，改名不改值；省略 $\sum$ 只省书写，不改变数学上的求和项数；实际的访存和优化由实现决定。
+
+**只出现一次的下标负责定位，叫自由指标。** 矩阵乘 $C=AB$ 中，设 $A$ 为 $m\times n$、$B$ 为 $n\times p$，则
+
+$$
+C_{ij}=\sum_{k=1}^{n}A_{ik}B_{kj}=A_{ik}B_{kj}.
+$$
+
+$k$ 出现两次，是归约的哑指标；$i,j$ 各出现一次，可在输出范围内自由取值，是自由指标。固定 $i,j$，$C_{ij}$ 就是 $A$ 第 $i$ 行与 $B$ 第 $j$ 列的一次点积，前述 $S_{11}$ 正是 $q$ 与第一键的这样一次点积。省略和号时，等式两边的自由指标集合必须一致；若同一指标在同一项里出现三次，或两边对不上，必须回到显式求和。点积打分见第二卷 2.2，整层矩阵乘见第二卷 1.2.3，沿归约轴分块累加见第二卷 4.9.4 与 7.4。
+
+**$\delta_{ij}$ 是单位矩阵的分量，作用是把相同的下标“挑出来”。** Kronecker delta 定义为 $i=j$ 时 $\delta_{ij}=1$，否则为 0。按求和约定 $\delta_{ij}x_j=x_i$。它带两个分量下标，不要与反向传播中带层号的误差信号 $\delta^{(l)}$ 混写；第二卷 2.2.3 与 2.7.2 的 Softmax 梯度 $\partial p_i/\partial s_j=p_i(\delta_{ij}-p_j)$ 用它区分同一输出分量与不同分量。
+
+**点积给出一个数，叉积（向量积）给出三维空间里的另一个向量。** 本文的向量积专指三维实欧氏空间中的叉积，不是列向量乘行向量所得的外积，也不是张量积。对 $a=[a_1,a_2,a_3]$、$b=[b_1,b_2,b_3]$，定义
+
+$$
+a\times b=
+\begin{bmatrix}
+a_2b_3-a_3b_2\\
+a_3b_1-a_1b_3\\
+a_1b_2-a_2b_1
+\end{bmatrix}.
+$$
+
+交换两个输入，每个分量都反号，$b\times a=-a\times b$；自己叉自己是零向量。当 $a,b$ 不共线时，方向按右手定则确定：右手四指从 $a$ 指向 $b$，拇指给出 $a\times b$ 的方向；交换两个输入则方向相反。若 $a,b$ 共线，叉积为零向量。分量公式保证它同时垂直于两个输入：$a\cdot(a\times b)=b\cdot(a\times b)=0$。
+
+**叉积的长度是平行四边形的面积，拿具体向量核对。** 取 $a=[1,2,3]$、$b=[4,5,6]$，代入分量公式：
+
+$$
+a\times b=\begin{bmatrix}2\times6-3\times5\\3\times4-1\times6\\1\times5-2\times4\end{bmatrix}=\begin{bmatrix}-3\\6\\-3\end{bmatrix}.
+$$
+
+直接验算，$a\cdot(a\times b)=1\times(-3)+2\times6+3\times(-3)=0$，$b\cdot(a\times b)=4\times(-3)+5\times6+6\times(-3)=0$。长度 $\lVert a\times b\rVert_2=\sqrt{(-3)^2+6^2+(-3)^2}=\sqrt{54}=3\sqrt6$，正是 $a,b$ 张成的平行四边形面积。它只是三维几何的补充：第二卷 1.2.4 用外积写梯度，得到的是矩阵；第二卷 2.4 的旋转与第二卷 2.9 的正交变换用矩阵乘法描述，不要把二维旋转写成叉积。
+
+**正交变换不改变向量的长度和点积。** 这里 $I$ 是单位矩阵（对角元为 1、其余为 0），$Q^{-1}$ 是逆矩阵（满足 $Q^{-1}Q=I$）。方阵 $Q$ 若满足 $Q^\top Q=I$（等价于 $Q^\top=Q^{-1}$），就叫正交矩阵，它把列向量 $x$ 变成 $Qx$。对可相乘的矩阵 $A,B$，转置乘积规则是 $(AB)^\top=B^\top A^\top$，转置会把乘积的顺序颠倒；特别地 $(Qx)^\top=x^\top Q^\top$。对同维列向量 $x,y$，
+
+$$
+(Qx)\cdot(Qy)=x^\top Q^\top Q y=x\cdot y,
+\qquad
+\lVert Qx\rVert_2^2=(Qx)^\top(Qx)=x^\top x=\lVert x\rVert_2^2.
+$$
+
+所以先乘 $Q$ 再比较，长度、点积、距离和夹角全不变。$Q^\top Q=I$ 按列理解，就是各列长度为 1、不同列的点积为 0，即各列标准正交。正交矩阵可以只旋转，也可以含反射，不要把它一律读成“逆时针转某个角”。
+
+**二维旋转矩阵把角度藏进两行三角函数里。** 约定列向量，逆时针转角 $\theta$ 的矩阵是
+
+$$
+R(\theta)=\begin{bmatrix}\cos\theta&-\sin\theta\\\sin\theta&\cos\theta\end{bmatrix}.
+$$
+
+取 $q=[1,0]^\top$、$\theta=\pi/2$，立刻得到 $R(\pi/2)q=[0,1]^\top$，长度仍为 1。用 $\cos^2\theta+\sin^2\theta=1$ 直接乘开，可得 $R(\theta)^\top R(\theta)=I$，所以它是正交矩阵。对角元是余弦平方加正弦平方，非对角元两两抵消；$R(\theta)^\top=R(-\theta)$。
+
+**两次旋转的复合由三角函数和差公式化成差角。** 直接相乘并用 $\cos(\beta-\alpha)=\cos\alpha\cos\beta+\sin\alpha\sin\beta$ 与 $\sin(\beta-\alpha)=\sin\beta\cos\alpha-\cos\beta\sin\alpha$，得
+
+$$
+R(\alpha)^\top R(\beta)=R(\beta-\alpha).
+$$
+
+取第一对分量 $q=k=[1,0]^\top$，查询角 $\alpha=\pi/2$、键角 $\beta=3\pi/2$：$R(\alpha)q=[0,1]^\top$，$R(\beta)q=[0,-1]^\top$，点积为 $-1$；由上式，相对角 $\beta-\alpha=\pi$，$q^\top R(\pi)q=-1$，两条路一致。第二卷 2.4.2 靠这条关系把 RoPE 的位置信息写成相对角，第二卷 2.10.3 的位置分数也由同样的旋转得到；第二卷 2.9.1 的 SVD 中，两侧正交因子不改变向量长度，大小缩放全部交给奇异值。
+
+**Frobenius 范数把矩阵拉直成一个长向量，量全部元素的平方和。** 对实矩阵 $M\in\mathbb{R}^{m\times n}$，定义为
+
+$$
+\lVert M\rVert_F=\sqrt{\sum_{i=1}^{m}\sum_{j=1}^{n}M_{ij}^2}.
+$$
+
+先平方、全部求和、再开根号，结果非负。它只看所有分量的总大小，不区分方向，适合衡量两个矩阵之间逐元素的整体误差。例如 $M=\operatorname{diag}(1,2)$ 只有对角元 1、2，其余元素为 0，故 $\lVert M\rVert_F=\sqrt{1^2+2^2}=\sqrt5$。
+
+**谱范数量的是矩阵对某个方向最多能放大多少。** 定义是
+
+$$
+\lVert M\rVert_2=\max_{\lVert x\rVert_2=1}\lVert Mx\rVert_2.
+$$
+
+它不是在挑某个矩阵元素，而是在所有单位输入里找最大输出长度，所以叫最大放大率。对 $M=\operatorname{diag}(1,2)$、单位向量 $x=[x_1,x_2]^\top$，$\lVert Mx\rVert_2^2=x_1^2+4x_2^2=1+3x_2^2\le4$，在 $x=[0,1]^\top$ 取等号，故谱范数为 2。再看它与奇异值分解的关系：对实矩阵 $M\in\mathbb{R}^{m\times n}$，取完整奇异值分解 $M=U\Sigma P^\top$，其中 $U\in\mathbb{R}^{m\times m}$ 与 $P\in\mathbb{R}^{n\times n}$ 都是方阵正交矩阵，$\Sigma$ 为 $m\times n$ 的矩形对角矩阵，对角元是奇异值 $\sigma_1\ge\sigma_2\ge\cdots\ge0$。两侧的方阵正交因子在各自维数内不改变向量长度，$\Sigma$ 只沿各轴分别乘这些奇异值，最大值就在最大奇异值的方向取得。于是 $\lVert M\rVert_2=\sigma_1$，$\lVert M\rVert_F^2=\sum_i\sigma_i^2$，这正是第二卷 2.9.1 的两条公式。
+
+**秩数的是矩阵真正张成几个独立方向，不是张量的阶。** 矩阵的秩是线性无关的列（或行）向量的最大个数，也等于非零奇异值的个数。$\operatorname{diag}(1,2)$ 的两列分别沿两个坐标轴，秩为 2。第二卷 2.9.2 若只保留奇异值 2 的方向，近似矩阵为 $\operatorname{diag}(0,2)$，误差 $M-\hat M=\operatorname{diag}(1,0)$，它的 Frobenius 范数和谱范数都等于 1。秩为 1 的矩阵只有一个独立方向，可写成 $\sigma up^\top$（$u$、$p$ 为单位向量）；保留前 $k$ 项就是留住前 $k$ 个方向。别把“二阶张量”和“秩为 2”当成同义：矩阵都有两个下标，是二阶张量，秩却可以是 0、1 或更高。第二卷 2.9 的截断 SVD 与第二卷 6.6.2 的 GPTQ 输出误差都用 Frobenius 范数；比较误差时要写清用的是哪一种范数。
+
+#### 2.2 微积分与优化：偏导、链式法则、梯度下降、学习率、梯度与雅可比、散度与迹、初等求导、向量—雅可比积、argmin 与 Hessian
 
 **沿一条路径回传。** 令 $z=wx+b$，$L=(z-y)^2/2$。求偏导时先把其他变量固定。给 $w$ 增加很小的 $u$，$z$ 增加 $xu$。展开平方，得到
 
@@ -10104,7 +10193,113 @@ $$
 
 参数换边时损失仍可能下降。把函数改成 $cw^2/2$ 且 $c>0$，倍率变成 $1-\eta c$，从非零初值收敛要求 $0<\eta<2/c$。回到 1.1.6，目标 1 在 Sigmoid 的有限输入上达不到，不能照搬这张表的阈值。
 
-#### 2.3 概率与信息论：Softmax、交叉熵、KL 散度
+**梯度把各方向的变化率排成一个与输入同形的向量。** 对实值函数 $f(x_1,\ldots,x_n)$，固定其余变量，对每个 $x_i$ 求偏导，再排成一列：
+
+$$
+\nabla f=\begin{bmatrix}\frac{\partial f}{\partial x_1}\\ \vdots\\ \frac{\partial f}{\partial x_n}\end{bmatrix},\qquad (\nabla f)_i=\frac{\partial f}{\partial x_i}.
+$$
+
+这里只讨论通常的实数坐标分量，不引入曲线坐标或上下标区分。梯度与它对谁求导的那个变量同形：$x$ 是 $n$ 维列向量，梯度也是 $n$ 维列向量；若参数是 $m\times n$ 矩阵 $W$，梯度 $\partial L/\partial W$ 也是 $m\times n$，第 $(i,j)$ 元是 $\partial L/\partial W_{ij}$。第二卷 1.2.4 的 $\frac{\partial L}{\partial W^{(l)}}=\delta^{(l)}(a^{(l-1)})^\top$ 按分量写就是 $\frac{\partial L}{\partial W_{ij}}=\delta^{(l)}_i a^{(l-1)}_j$，其中 $\delta^{(l)}$ 是误差信号。
+
+**方向导数把梯度投影到走的方向上。** 取 $f(x,y)=x^2+3xy$，有
+
+$$
+\nabla f=\begin{bmatrix}2x+3y\\3x\end{bmatrix},\qquad \nabla f(1,2)=\begin{bmatrix}8\\3\end{bmatrix}.
+$$
+
+沿单位向量 $u$ 走，方向导数 $D_uf=\nabla f\cdot u$ 给出每单位长度的瞬时变化率；它只取梯度在 $u$ 上的投影，当 $\nabla f\cdot u=0$ 时这个方向的一阶变化率为零。在 $(1,2)$ 处沿 $x$ 轴单位向量 $[1,0]^\top$ 是 $8$，沿 $y$ 轴单位向量 $[0,1]^\top$ 是 $3$；这也说明梯度两个分量为什么是这两个数。当 $\nabla f\ne0$ 时，在所有单位方向中，沿 $u=\nabla f/\lVert\nabla f\rVert_2$ 的方向导数最大，等于 $\lVert\nabla f\rVert_2$；沿反向 $-u$ 最小，等于 $-\lVert\nabla f\rVert_2$。这里比较的是方向导数给出的一阶局部变化率：梯度指向增长最快的方向，负梯度指向下降最快的方向，沿负梯度更新会在一阶近似下使函数下降；这就是附录 2.2 开头梯度下降所用的方向。
+
+**向量值函数的每个输出分量各占雅可比矩阵的一行。** 设 $F:\mathbb{R}^n\to\mathbb{R}^m$，$F(x)=[F_1(x),\ldots,F_m(x)]^\top$。把第 $i$ 个输出对第 $j$ 个输入的偏导放在 $(i,j)$ 位置，记 $J(x)=\bigl[\partial F_i/\partial x_j\bigr]_{m\times n}$，即 $J_{ij}=\partial F_i/\partial x_j$。行号跟输出分量走，列号跟输入分量走，所以 $J$ 是 $m\times n$ 矩阵；只有一个输出 $m=1$ 时，它只剩一行，就是梯度（列向量）的转置。取 $F(x,y)=(x^2+y,\;xy)$，则
+
+$$
+J(x,y)=\begin{bmatrix}2x&1\\y&x\end{bmatrix},\qquad J(1,2)=\begin{bmatrix}2&1\\2&1\end{bmatrix}.
+$$
+
+附录 2.2 上文在 $z$ 后加 Sigmoid 时，预测值已由 $z$ 改为 $a=\sigma(z)$，损失相应取 $L=(a-y)^2/2$；由链式法则得 $\frac{\partial L}{\partial z}=(a-y)a(1-a)$，再乘 $\frac{\partial z}{\partial w}=x$，即得第二卷 1.1.4 的误差信号。第二卷 1.1.4 与 1.2.4 从单神经元偏导走到整层梯度，第二卷 2.7 用这种“行输出、列输入”的雅可比读 Softmax 的反向，第二卷 3.4.5 对归一化的每个分量逐项求导；数值核对方法见第二卷 2.7.4 的中心差分。
+
+**常用的求导规则包括这一组，复合函数再用链式法则拆开。** 对常见实函数有
+
+$$
+\begin{aligned}
+&(x^a)'=a x^{a-1},\quad (e^x)'=e^x,\quad (\ln x)'=\frac1x,\quad \left(\frac1x\right)'=-\frac1{x^2},\\
+&(uv)'=u'v+uv',\quad \left(\frac{u}{v}\right)'=\frac{u'v-uv'}{v^2}\quad(v\ne0).
+\end{aligned}
+$$
+
+其中对数与一般实指数幂在 $x>0$ 上讨论，倒数在 $x\ne0$ 处成立。与链式法则配合（其中 $\epsilon$ 是常数，且 $v+\epsilon>0$）：$(v+\epsilon)^{-1/2}$ 对 $v$ 的导数为 $-\tfrac12(v+\epsilon)^{-3/2}$；第二卷 3.4.5 的反向对归一化中的平方根与倒数逐项用这些规则。
+
+**Sigmoid 的导数用商法则算一遍，$a(1-a)$ 的来源就清楚了。** 记 $D=1+e^{-z}$，则 $\sigma(z)=1/D$、$D'=-e^{-z}$；由商法则，$\sigma'(z)=\frac{0\cdot D-1\cdot D'}{D^2}=\frac{e^{-z}}{(1+e^{-z})^2}=\sigma(z)\bigl(1-\sigma(z)\bigr)$。取 $z=0$ 得 $\sigma(0)=1/2$、$\sigma'(0)=1/4$；换成输出 $a=\sigma(z)$，就是第二卷 1.1.3 与 1.1.4 反复使用的 $a(1-a)$。
+
+**Softmax 的分量是“指数除以指数和”，分母依赖全部输入，所以它的雅可比通常是稠密矩阵，而不是对角阵。** 记 $Z=\sum_m e^{s_m}$，则 $p_i=e^{s_i}/Z$。分子只依赖 $s_i$，分母对每个 $s_j$ 求导都得 $e^{s_j}$；用商法则，$j\ne i$ 时 $\frac{\partial p_i}{\partial s_j}=-\frac{e^{s_i}e^{s_j}}{Z^2}=-p_ip_j$，$j=i$ 时 $\frac{\partial p_i}{\partial s_i}=\frac{e^{s_i}Z-e^{s_i}e^{s_i}}{Z^2}=p_i(1-p_i)$，合并写成 $\frac{\partial p_i}{\partial s_j}=p_i(\delta_{ij}-p_j)$。分母含有每一项，因此一个分数变化会牵动所有输出分量；第二卷 2.7.2 用同一结果写 Softmax 反向，附录 2.2 用它算散度的迹。
+
+**这里的散度不是 KL 散度：它把同轴偏导加成雅可比矩阵的迹。** 对向量值函数 $F:\mathbb{R}^d\to\mathbb{R}^d$，$F(x)=[F_1(x),\ldots,F_d(x)]^\top$，散度定义为各分量对同名坐标的偏导之和：
+
+$$
+\operatorname{div}F=\sum_{i=1}^{d}\frac{\partial F_i}{\partial x_i},\qquad
+\operatorname{tr}J=\sum_{i=1}^{d}J_{ii}.
+$$
+
+右边 $\operatorname{tr}J$ 叫矩阵的迹，是方阵对角元之和。雅可比的对角元 $J_{ii}=\partial F_i/\partial x_i$，所以 $\operatorname{div}F=\operatorname{tr}J$。定义要求输入、输出维数相同，重复的 $i$ 仍是哑指标。梯度把标量场映为向量场，散度把向量场映为标量场；二者输入输出类型不同，但不是互逆运算。向量场散度与附录 2.3 的 KL 散度是不同概念，后者衡量两个概率分布的差异。
+
+**Softmax 雅可比的迹是 $1-\sum_i p_i^2$，可以用手算核对。** 记 $p=\operatorname{softmax}(s)$，求导变量是输入分数 $s_j$。由第二卷 2.7.2，$\partial p_i/\partial s_j=p_i(\delta_{ij}-p_j)$，$\delta_{ij}$ 就是附录 2.1 定义的那个 Kronecker delta。取 $j=i$ 得对角元
+
+$$
+\frac{\partial p_i}{\partial s_i}=p_i(1-p_i),\qquad
+\operatorname{div}p(s)=\sum_{i=1}^{d}p_i(1-p_i)
+=\sum_{i=1}^{d}p_i-\sum_{i=1}^{d}p_i^2=1-\sum_{i=1}^{d}p_i^2.
+$$
+
+最后一步用了概率之和为 1。非对角元 $-p_i p_j$ 描述一个输出对另一个分数的响应，不进入迹，散度也不把它们加起来。沿用附录 2.3 的 $p=[1/4,3/4]$：两个对角元分别是 $\tfrac14\cdot\tfrac34=\tfrac3{16}$ 与 $\tfrac34\cdot\tfrac14=\tfrac3{16}$，迹为 $\tfrac3{16}+\tfrac3{16}=\tfrac38$；用化简式核对，$1-[(1/4)^2+(3/4)^2]=1-10/16=3/8$。第二卷 2.2.3 的梯度视角已经写出过这个迹，第二卷 2.7.2 给出完整雅可比；归约时求和轴要对准，见第二卷 7.5。
+
+**反向传播传回的是雅可比转置乘以上游梯度。** 设 $y=F(x)$，$x$ 有 $n$ 个分量，$y$ 有 $m$ 个分量，最终的标量损失记作 $L$。约定 $dy=\partial L/\partial y$ 是按分量排列的上游梯度，$dx=\partial L/\partial x$ 是待回传的梯度；矩阵变量 $X$ 的梯度同样记作 $dX=\partial L/\partial X$。给 $x$ 一个微小位移 $\Delta x$，一阶项为 $\Delta y=J\,\Delta x$，相应的损失变化为 $\Delta L=dy^\top\Delta y$。于是
+
+$$
+\Delta L=dy^\top\Delta y=dy^\top J\,\Delta x=(J^\top dy)^\top\Delta x
+\quad\Longrightarrow\quad
+dx=J(x)^\top dy.
+$$
+
+$J$ 是附录 2.2 中按“行输出、列输入”排的雅可比。向量—雅可比积（VJP）的行向量形式是 $dy^\top J$；本附录把梯度写成列向量，所以回传结果是它的转置 $dx=J^\top dy$。转置不是“见到乘法就翻过来”的口诀：回传的 $dx$ 要和位移 $\Delta x$ 配对才能给出同一个标量 $\Delta L$，配对的系数只能是 $J^\top dy$。形状上 $J$ 为 $m\times n$，$J^\top$ 为 $n\times m$，乘 $m$ 维的 $dy$ 正好回到 $n$ 维，与 $x$ 同形。
+
+**线性层套进这条规则，就是矩阵乘反向的转置。** 设 $y=Ax$，$A$ 为 $m\times n$，则 $J=A$，所以
+
+$$
+dx=A^\top dy,\qquad (dx)_j=\sum_{i=1}^{m}A_{ij}dy_i.
+$$
+
+取 $A=\begin{bmatrix}1&2\\3&4\end{bmatrix}$、$dy=[1,-1]^\top$，则 $dx=A^\top dy=[-2,-2]^\top$。任取位移 $\Delta x=[u,v]^\top$，$A\,\Delta x=[u+2v,\ 3u+4v]^\top$，故 $dy^\top(A\,\Delta x)=(u+2v)-(3u+4v)=-2u-2v$，而 $dx^\top\Delta x=-2u-2v$，两边相等。换成 $A$ 是权重，$\partial L/\partial A=dy\,x^\top$，每个元素是上游梯度与输入的乘积；回传给 $x$ 时仍是 $A^\top dy$，不能漏掉转置。
+
+**回传到谁的梯度就与谁同形，多条路径的贡献相加。** 对 $O=PV$（$O_{ic}=\sum_jP_{ij}V_{jc}$），同形上游梯度为 $dO$ 时逐分量套用同一规则，即得 $dP_{ij}=\sum_c dO_{ic}V_{jc}$ 与 $dV_{jc}=\sum_i dO_{ic}P_{ij}$，合写为 $dP=dO\,V^\top$、$dV=P^\top dO$，结果分别与 $P,V$ 同形，正是第二卷 2.7.2 的两条反向。若同一变量分叉到多条路径，各路径的同形梯度要相加；若前向广播把一根轴扩开，反向就沿那些轴求和归约回原形。第二卷 2.7 的注意力反向与第二卷 3.4.5 的归一化反向都按这本形状账检查。
+
+**argmin 返回的是使目标最小的变量取值集合，不是最小值本身。** 对一个实值目标 $L(w)$，$\arg\min_w L(w)$ 读作“使 $L(w)$ 取最小值的所有 $w$”，而 $\min_w L(w)$ 才是那个最小的函数值。最简的一元例子是
+
+$$
+w^\star=\arg\min_w (w-2)^2=2,\qquad \min_w (w-2)^2=0.
+$$
+
+前者是取得最小值的位置集合，在这个例子中集合只有 $\{2\}$，后者是最小值 0，二者不能互换。第二卷 6.6.2 的 GPTQ 目标 $\arg\min_{\hat W}\lVert WX-\hat W X\rVert_F^2$ 中，校准输入 $X$ 与原来的权重 $W$ 固定，优化变量是量化后的权重 $\hat W$；这个符号要找的是让校准输出误差最小的那组权重，不是误差的标量值。这里只需读懂优化对象，不必先学约束优化或完整 GPTQ 求解。
+
+**Hessian 把二阶偏导排成矩阵：对角元看曲率，非对角元看耦合。** 对二阶可微的实值函数 $L(x_1,\ldots,x_n)$，定义 $H_{ij}=\partial^2L/(\partial x_i\partial x_j)$，把 $H_{ij}$ 放在第 $(i,j)$ 个位置，得到 $n\times n$ 的 Hessian 矩阵。二阶偏导连续时混合偏导相同，$H$ 是实对称矩阵。对角元 $H_{ii}=\partial^2L/\partial x_i^2$ 描述沿第 $i$ 个坐标的局部二阶曲率。根据 Taylor 展开，在同一点比较相同的一阶项，或在驻点附近考察二阶项时，$H_{ii}$ 越大表示该方向的二阶抬升越快。非对角元 $H_{ij}$（$i\ne j$）描述第 $j$ 个变量的变化怎样改变第 $i$ 个方向的斜率，也就是两个变量之间的耦合。取
+
+$$
+L(w_1,w_2)=\frac12(w_1^2+4w_2^2),\qquad
+\nabla L=\begin{bmatrix}w_1\\4w_2\end{bmatrix},\qquad
+H=\begin{bmatrix}1&0\\0&4\end{bmatrix}.
+$$
+
+从原点出发，沿 $w_1$ 方向移动 $h$ 时损失增加 $\tfrac12h^2$，沿 $w_2$ 方向移动同样 $h$ 时增加 $2h^2$：第二坐标方向曲率更大，$H_{22}=4$ 大于 $H_{11}=1$。离开原点后增量还含一阶项：沿 $w_1$ 为 $w_1h+\tfrac12h^2$，沿 $w_2$ 为 $4w_2h+2h^2$，所以上面的比较是从原点出发的结论。本例非对角元为零，两个坐标在这份二次函数里没有交叉项。
+
+**GPTQ 里的二阶信息，是那份特定输出误差目标下的 Hessian。** 第二卷 6.6.2 把样本按列排，目标是让 $\lVert WX-\hat W X\rVert_F^2$ 小。对单个输出行，把原权重与量化后的权重看作行向量 $w,\hat w$，记误差 $e=w-\hat w$，这一行在全部校准列上的输出误差平方和是 $\lVert eX\rVert_2^2=eXX^\top e^\top$。对误差 $e$（等价地对 $\hat w=w-e$；线性换元不改变二阶导）求 Hessian：标量二次型对 $e^\top$ 的二阶导矩阵是 $XX^\top+(XX^\top)^\top=2XX^\top$。目标里没有 $1/2$ 因子，所以这里是 $2XX^\top$，不是 $XX^\top$。只有一列校准输入 $X=[1,2]^\top$ 时，
+
+$$
+H=2XX^\top
+=2\begin{bmatrix}1\\2\end{bmatrix}\begin{bmatrix}1&2\end{bmatrix}
+=\begin{bmatrix}2&4\\4&8\end{bmatrix}.
+$$
+
+非零的非对角元 4 表示两个输入特征方向的误差会交叉影响，一个权重的量化误差不一定只由它自己那一列承担，这正是正文用二阶信息调整尚未量化权重的来由。$H=2XX^\top$ 属于这个二次输出误差目标、按列样本的记号约定，不能当作任意损失函数的通用 Hessian；读懂这个符号也不需要展开完整牛顿法或拟牛顿法。
+
+#### 2.3 概率与信息论：Softmax、交叉熵、KL 散度、期望与方差、指数与对数
 
 **先把分数变成概率。** 假设两个候选词分数为 $s=[1000,1000+\ln3]$。Softmax 把每项指数除以指数和。分子分母同时乘 $e^{-m}$ 后比值不变，取 $m=\max_i s_i$，实际计算只需
 
@@ -10135,3 +10330,69 @@ D_{\mathrm{KL}}(q\Vert p)
 $$
 
 手算核对，交叉熵约 0.8370，目标熵 $\ln2\approx0.6931$，用未舍入值相减即得上式。若预测也均匀，交叉熵仍为 $\ln2$，KL 却为零。交换两个分布得到 $D_{\mathrm{KL}}(p\Vert q)\approx0.1308$，所以比较模型分布与参考分布时要写清方向。目标概率为零的项按零计，目标为正而预测为零时散度为正无穷。回到 2.2.2，把一行注意力看成键位置上的分布，再到 2.7.3 检查反向时各列梯度之和。
+
+**期望给出平均值，方差衡量围绕平均的波动有多大。** 设离散随机变量 $X$ 以概率 $p(x)$ 取值 $x$，定义
+
+$$
+\mathbb{E}[X]=\sum_x p(x)x,\qquad
+\operatorname{Var}(X)=\mathbb{E}\bigl[(X-\mathbb{E}[X])^2\bigr]
+=\mathbb{E}[X^2]-\mathbb{E}[X]^2.
+$$
+
+以下均假定所涉一阶、二阶矩（从而协方差）有限。方差是偏差平方的加权平均，非负；标准差 $\sigma_X=\sqrt{\operatorname{Var}(X)}$ 与 $X$ 同单位。比如 $Y$ 以各 $1/2$ 的概率取 $1$、$-1$，则 $\mathbb{E}[Y]=0$，$\mathbb{E}[Y^2]=1$，所以 $\operatorname{Var}(Y)=1$。在这个前提下，期望线性可加，$\mathbb{E}[aX+bY]=a\mathbb{E}[X]+b\mathbb{E}[Y]$；但方差有 $\operatorname{Var}(aX)=a^2\operatorname{Var}(X)$，常数平移不改变方差。还要分清 $\mathbb{E}[X^2]$ 与 $(\mathbb{E}[X])^2$，两者的差才是方差。
+
+**独立项相加时，中心交叉项的期望（协方差）为零，方差才直接相加。** 记 $\operatorname{Cov}(X,Y)=\mathbb{E}[(X-\mathbb{E}X)(Y-\mathbb{E}Y)]=\mathbb{E}[XY]-\mathbb{E}[X]\mathbb{E}[Y]$。在上述前提下，当 $X,Y$ 独立时，$\mathbb{E}[XY]=\mathbb{E}[X]\mathbb{E}[Y]$，故 $\operatorname{Cov}(X,Y)=0$，进而 $\operatorname{Var}(X+Y)=\operatorname{Var}(X)+\operatorname{Var}(Y)$。更一般地，只要 $\operatorname{Cov}(X,Y)=0$，也有 $\operatorname{Var}(X+Y)=\operatorname{Var}X+\operatorname{Var}Y+2\operatorname{Cov}(X,Y)=\operatorname{Var}X+\operatorname{Var}Y$；独立是常用的充分条件。若 $d$ 项两两不相关，总方差就是各项方差之和。
+
+取最简单的随机分量：对每个 $t$，$q_t$ 与 $k_t$ 独立，各自以 $1/2$ 的概率取 $1$、$-1$，不同 $t$ 之间也相互独立。则 $\mathbb{E}[q_tk_t]=0$，$\operatorname{Var}(q_tk_t)=\mathbb{E}[q_t^2k_t^2]=1$。点积的第 $t$ 项是 $q_tk_t$，各项独立，所以 $\operatorname{Var}(q\cdot k)=\sum_{t=1}^{d}1=d$；除以 $\sqrt d$ 后方差归一到 1：
+
+$$
+\operatorname{Var}\!\left(\frac{q\cdot k}{\sqrt d}\right)
+=\frac{1}{d}\operatorname{Var}(q\cdot k)=\frac{d}{d}=1.
+$$
+
+不用这个两点分布，只要所有 $q_t$ 与 $k_t$ 相互独立、均值 0、方差 1（不同 $t$ 之间也相互独立），也有同样的结论。这就是第二卷 2.2.3 说“点积的标准差随 $\sqrt{d_k}$ 增长，除以 $\sqrt{d_k}$ 把方差归一”的统计依据：方差随独立项数相加，标准差随维度开方增长。
+
+**一行有限个数用平均平方偏差，Dropout 用期望核对缩放。** LayerNorm 面对的是有限的一行 $x=[x_1,\ldots,x_n]$，先算行均值 $\mu=\frac1n\sum_{i=1}^{n}x_i$，再算
+
+$$
+v=\frac1n\sum_{i=1}^{n}(x_i-\mu)^2.
+$$
+
+这里的 $\mu$、$v$ 就是第二卷 3.4.5 里的 $\mathrm{E}[x]$、$\operatorname{Var}(x)$。计算时把一行 $n$ 个位置等权看待，除以 $n$ 而不是 $n-1$。取 $[1,2,3]$：均值为 2，偏差为 $[-1,0,1]$，平方和为 2，故 $v=2/3$，标准差为 $\sqrt{2/3}$。第二卷 3.4.5 的代码按真实列数求平均，第二卷 7.5 强调补齐位置不能算进分母。
+
+Dropout 的一次输出是随机变量。这里默认掩码与输入 $x$ 独立；设掩码 $M$ 以 $3/4$ 概率取 1、以 $1/4$ 概率取 0，保留时输出 $x/(3/4)$，丢弃时输出 0，即 $Y=Mx/(3/4)$。于是 $\mathbb{E}[Y]=\frac34\cdot\frac{x}{3/4}+\frac14\cdot0=x$：单次 $Y$ 是 $0$ 或 $4x/3$，并不等于 $x$，保持的是期望而不是每次输出。第二卷 3.4.4 的 $1/(1-p)$（$p$ 为丢弃概率）正是这笔账；附录 2.3 按 $q_i$ 加权也是一次期望。
+
+**指数把加法变成乘法，对数把乘法变回加法。** 对任意实数 $a,b$，$e^{a+b}=e^ae^b$；于是对正数 $a,b$ 也有 $\ln(ab)=\ln a+\ln b$、$\ln(a/b)=\ln a-\ln b$，并且 $e^{\ln a}=a$、$\ln(e^a)=a$。Online Softmax 的折扣因子就是第一条恒等式的直接应用：
+
+$$
+e^{x-m_{\text{old}}}\cdot e^{m_{\text{old}}-m_{\text{new}}}
+=e^{(x-m_{\text{old}})+(m_{\text{old}}-m_{\text{new}})}
+=e^{x-m_{\text{new}}}.
+$$
+
+旧基准的指数乘以 $e^{m_{\text{old}}-m_{\text{new}}}$，就换算成了新基准的指数；这正是第二卷 2.5.4 的 rescale 为什么只是乘一个折扣，而不是近似修正。反过来，$\ln p_i=\ln\!\left(e^{s_i}/Z\right)=s_i-\ln Z$ 也是由商的对数等于对数之差得来。
+
+**换底只改变指数与对数的记法，不改变 Softmax 的比值。** 对实数 $b>0$、$b\ne1$ 与 $x>0$，$\log_b x=\ln x/\ln b$，所以 $\log_b x=(\ln x)\cdot\log_b e$。常用的是自然底 $e$ 与计算指令的底 2：
+
+$$
+e^x=2^{x\log_2 e},\qquad \log_2 e=\frac{1}{\ln2}\approx1.44269504.
+$$
+
+把 $e^{s_i-m}$ 换成 $2^{(s_i-m)\log_2 e}$，只需把指数乘 $\log_2 e$，就能调用底 2 的指数指令；第二卷 3.11.3 把 $1.44269504$ 预乘进缩放因子、用 `exp2` 算 Softmax，第二卷 3.4.6 的融合注意力也用 `exp2`。只要分子分母取同一底，实数结果的比值不变；底数只在书写与指令选择上变化。
+
+**LogSumExp 是先指数求和再取对数，减最大值让它不溢出。** 记 $\operatorname{LSE}(s)=\ln\sum_i e^{s_i}$。提出公因子 $e^m$，得到
+
+$$
+\operatorname{LSE}(s)=\ln\sum_i e^{s_i}
+=m+\ln\sum_i e^{s_i-m}.
+$$
+
+上式对任意实数 $m$ 成立。为稳定计算，取 $m=\max_i s_i$：每个指数输入 $s_i-m\le0$，至少一项为 0，指数和落在 $[1,n]$，整体不会上溢或下溢到 0，但极小的单项仍可能在浮点计算中下溢。沿用附录 2.3 的 $s=[1000,1000+\ln3]$：取 $m=1000$ 时指数和为 $1+3=4$，故 $\operatorname{LSE}(s)=1000+\ln4$；附录 2.3 为算概率改取行最大值 $m=1000+\ln3$，指数和 $\ell=\tfrac13+1=\tfrac43$，对数状态 $m+\ln\ell=(1000+\ln3)+\ln\tfrac43=1000+\ln4$，结果相同。$\ell$ 是相对基准 $m$ 的指数和，不是对数；补回 $m$ 才是 LSE。
+
+改用底 2 时，令 $t_i=s_i\log_2 e$，则 $e^{s_i}=2^{t_i}$。记 $m_t=\max_i t_i=(\max_i s_i)\log_2e$；设自然底的指数和 $\ell=\sum_i e^{s_i-\max_j s_j}$，则 $\ell_2=\sum_i2^{t_i-m_t}=\sum_i e^{s_i-\max_j s_j}=\ell$。于是
+
+$$
+m_t+\log_2\ell_2=(\max_i s_i)\log_2e+\log_2\ell=\log_2e\bigl[(\max_i s_i)+\ln\ell\bigr],
+$$
+
+即底 2 对数状态等于自然底状态 $(\max_i s_i)+\ln\ell$ 乘以 $\log_2e$。第二卷 3.4.6 的融合注意力用 `exp2` 累加，尾声给 $m_i$ 加上 $\log_2(l_i)$，保存与还原都要按底 2 解释，不能把 $\log_2(l_i)$ 当成 $\ln(l_i)$；第二卷 3.11.3 也提醒保存的对数项要同底解释。同一个状态里不可混用底数。上述恒等式直接适用于有限实数；$-\infty$、全屏蔽行或非有限输入仍按附录 2.3、第二卷 2.2.4 与 2.5.4 的约定处理，不能把 $-\infty-(-\infty)$ 当成普通减法。
